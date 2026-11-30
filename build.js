@@ -5,7 +5,7 @@ const path = require('path');
 const env = process.env;
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
-const WEB = ['index.html', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const WEB = ['index.html', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'konglok.png', 'konglok-mark.png', 'lemonit.png'];
 const has = (dir, f) => fs.existsSync(path.join(dir, f));
 
 // ---- ตรวจว่ามีโฟลเดอร์ public/ ที่มีไฟล์เว็บครบ ----
@@ -15,7 +15,12 @@ if (!has(PUB, 'index.html') || !has(PUB, 'app.js')) {
     .find(d => has(d, 'index.html') && has(d, 'app.js') && has(d, 'style.css'));
   if (src) {
     fs.mkdirSync(PUB, { recursive: true });
-    WEB.forEach(f => { if (has(src, f)) fs.copyFileSync(path.join(src, f), path.join(PUB, f)); });
+    // คัดลอกไฟล์เว็บทุกไฟล์ (รวมรูปโลโก้/ไอคอนที่เพิ่มภายหลัง) ยกเว้นไฟล์ตั้งค่าโปรเจกต์
+    const SKIP = new Set(['build.js', 'package.json', 'package-lock.json', 'vercel.json']);
+    const EXT = /\.(html|js|css|png|jpe?g|svg|webp|gif|ico|webmanifest|json|txt)$/i;
+    const files = fs.readdirSync(src).filter(f => EXT.test(f) && !SKIP.has(f) && fs.statSync(path.join(src, f)).isFile());
+    files.forEach(f => fs.copyFileSync(path.join(src, f), path.join(PUB, f)));
+    console.warn('  คัดลอก ' + files.length + ' ไฟล์: ' + files.join(', '));
     console.warn(`! ไม่พบไฟล์เว็บใน public/ — ใช้ไฟล์จาก "${path.relative(ROOT, src) || '(หน้าแรกของ repo)'}" แทน`);
     console.warn('  แนะนำจัด repo ให้ถูก: ไฟล์เว็บทั้งหมดต้องอยู่ในโฟลเดอร์ public/ (ดู README)');
   } else {
