@@ -1,6 +1,6 @@
 {
-  "name": "ระบบเบิก/คืนเครื่อง",
-  "short_name": "เบิกเครื่อง",
+  "name": "Lemon iT",
+  "short_name": "Lemon iT",
   "description": "เบิก/คืนเครื่องด้วยการสแกน IMEI",
   "start_url": "./",
   "scope": "./",
