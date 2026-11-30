@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '4.3.2';
+const APP_VER = '4.5.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -66,7 +66,7 @@ const NAV = {
   viewer: [['act', 'Activate', 'act']],
   issuer: [['requests', 'คำขอ', 'list'], ['return', 'รับคืน', 'ret'], ['out', 'ค้างอยู่', 'dev'], ['stock', 'สต็อก', 'box'], ['act', 'Activate', 'act'], ['news', 'ประกาศ', 'news'], ['history', 'ประวัติ', 'hist']]
 };
-const EXTRA = { viewer: ['settings'], requester: ['settings'], issuer: ['request', 'fulfill', 'receive', 'import', 'settings'] };
+const EXTRA = { viewer: ['settings'], requester: ['settings', 'actimp'], issuer: ['request', 'fulfill', 'receive', 'import', 'actimp', 'settings'] };
 // ผู้เบิกไม่เห็นเมนู Activate ถ้าตั้งสิทธิ์เป็น “เฉพาะผู้จ่ายเบิก”
 const navList = () => NAV[state.role].filter(([v]) => !(v === 'act' && state.role === 'requester' && state.actAccess === 'issuer'));
 const allowed = v => navList().some(x => x[0] === v) || EXTRA[state.role].includes(v);
@@ -797,54 +797,83 @@ function personDlg(p) {
 }
 
 /* สต็อก: จำนวนรวม + แยกที่ลง IMEI แล้ว / ของเดิมที่ยังไม่ลง */
+// ไฮไลต์ส่วนที่ตรงกับคำค้น
+const hl = (t, q) => { t = String(t || ''); if (!q) return esc(t); const i = t.toLowerCase().indexOf(q.toLowerCase()); return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<mark>' + esc(t.slice(i, i + q.length)) + '</mark>' + esc(t.slice(i + q.length)); };
+// ค้นหา IMEI แบบพิมพ์บางส่วน: ในคลัง + ถูกเบิกอยู่
+function imeiHits(q) {
+  const k = q.replace(/\s+/g, '').toUpperCase(); if (k.length < 3) return [];
+  const hits = [];
+  for (const [imei, mid] of state.devMap) if (imei.includes(k)) hits.push({ imei, model: mName(mid), mid, st: 'in' });
+  for (const [imei, l] of state.openMap) if (imei.includes(k)) hits.push({ imei, model: l.model || mName(l.model_id), mid: l.model_id, st: 'out', person: l.person, at: l.issued_at });
+  return hits.sort((x, y) => x.imei.localeCompare(y.imei));
+}
+function imeiHitsHtml(q) {
+  const h = imeiHits(q); if (!h.length) return '';
+  const k = q.replace(/\s+/g, '').toUpperCase();
+  return `<div class="card hits"><div class="hits-h"><b>IMEI ที่ตรง</b><span>${num(h.length)} เครื่อง${h.length > 60 ? ' · แสดง 60 แรก' : ''}</span></div>
+    ${h.slice(0, 60).map(x => `<button class="hit" data-act="imeiHit" data-imei="${esc(x.imei)}" data-id="${x.mid || ''}" data-p="${esc(x.person || '')}">
+      <span class="hit-l"><span class="code">${hl(x.imei, k)}</span><small>${esc(x.model || '-')}</small></span>
+      ${x.st === 'in' ? '<span class="pill-st in">ในคลัง</span>' : `<span class="pill-st out">ถูกเบิก<small>${esc(x.person)} · ${dShort(x.at)}</small></span>`}</button>`).join('')}</div>`;
+}
+const stockLvl = (n, low = 3) => n <= 0 ? 'zero' : n <= low ? 'low' : 'ok';
 function stockListHtml() {
-  const q = state.sq.trim().toLowerCase();
+  const q = state.sq.trim(), ql = q.toLowerCase();
   const out = new Map(); state.open.forEach(l => l.model_id && out.set(l.model_id, (out.get(l.model_id) || 0) + 1));
   const itm = state.stockTab === 'item', all = state.models.filter(m => (m.kind === 'item') === itm);
-  const list = all.filter(m => !q || m.name.toLowerCase().includes(q)).sort((a, b) => b.active - a.active || a.name.localeCompare(b.name, 'th'));
-  if (!list.length) return `<div class="empty"><b>${all.length ? 'ไม่พบที่ค้นหา' : itm ? 'ยังไม่มีของใช้' : 'ยังไม่มีรุ่นเครื่อง'}</b>${all.length ? '' : '<span>เพิ่มได้จากฟอร์มด้านบน</span>'}</div>`;
-  if (itm) { const iout = new Map(); state.iopen.forEach(l => iout.set(l.model_id, (iout.get(l.model_id) || 0) + ilRem(l)));
-    return list.map(m => { const a = state.avail.get(m.id) || {}, o = iout.get(m.id) || 0, res = a.reserved || 0;
-      return `<div class="card item stk ${m.active ? '' : 'off'}"><div class="line" style="border:0;padding:0">
-      <div class="grow"><b class="stk-name">🪑 ${esc(m.name)}</b> ${m.active ? '' : '<span class="badge">ปิดใช้งาน</span>'}
-        <div class="stk-split"><span class="${m.returnable ? 'ok' : 'warn'}">${m.returnable ? '↩ ต้องคืน' : '✓ ใช้แล้วหมด'}</span><span>หน่วย: ${esc(m.unit)}</span></div>
-        <small>${m.returnable ? `ถูกยืมอยู่ ${num(o)} ${esc(m.unit)}` : 'เบิกแล้วตัดสต็อกเลย'}${res ? ` · จองแล้ว ${num(res)}` : ''}${res > m.stock ? ' · <b style="color:var(--red)">ไม่พอจ่าย</b>' : ''}</small></div>
-      <div class="side"><b class="bignum ${m.stock <= 0 ? 'neg' : ''}">${num(m.stock)}</b><small>${esc(m.unit)} คงเหลือ</small></div></div>
-      <div class="row stk-act"><button class="primary" data-act="stockDlg" data-id="${m.id}">± รับเข้า / ตัดออก</button><button data-act="itemDlg" data-id="${m.id}" aria-label="แก้ไข">✎ แก้ไข</button></div></div>`; }).join(''); }
-  return list.map(m => { const a = state.avail.get(m.id) || {}, o = out.get(m.id) || 0, reg = regOf(m.id), un = unregOf(m.id), res = a.reserved || 0;
-    return `<div class="card item stk ${m.active ? '' : 'off'}"><div class="line" style="border:0;padding:0">
-    <div class="grow"><b class="stk-name">${esc(m.name)}</b> ${m.active ? '' : '<span class="badge">ปิดใช้งาน</span>'}
-      <div class="stk-split"><span class="ok">📱 ลง IMEI ${num(reg)}</span>${un ? `<span class="warn">ยังไม่ลง IMEI ${num(un)}</span>` : ''}</div>
-      <small>ถูกเบิกอยู่ ${o}${res ? ` · จองแล้ว ${res}` : ''}${res > m.stock ? ' · <b style="color:var(--red)">ไม่พอจ่าย</b>' : ''}</small></div>
-    <div class="side"><b class="bignum ${m.stock <= 0 ? 'neg' : ''}">${num(m.stock)}</b><small>คงเหลือ</small></div></div>
-    <div class="row stk-act"><button class="primary" data-act="rcvGo" data-id="${m.id}">📥 รับเข้า IMEI</button><button data-act="imeiDlg" data-id="${m.id}">📋 IMEI</button>
-      <button data-act="stockDlg" data-id="${m.id}">± จำนวน</button><button data-act="modelDlg" data-id="${m.id}" aria-label="แก้ไขรุ่น">✎</button></div></div>`;
+  const hitIds = itm ? new Set() : new Set(imeiHits(q).map(x => x.mid));
+  const list = all.filter(m => !ql || m.name.toLowerCase().includes(ql) || hitIds.has(m.id)).sort((a, b) => b.active - a.active || a.name.localeCompare(b.name, 'th'));
+  const imeiBox = itm ? '' : imeiHitsHtml(q);
+  if (!list.length && !imeiBox) return `<div class="empty"><b>${all.length ? `ไม่พบ “${esc(q)}”` : itm ? 'ยังไม่มีของใช้' : 'ยังไม่มีรุ่นเครื่อง'}</b><span>${all.length ? 'ลองพิมพ์ชื่อรุ่นบางส่วน หรือเลข IMEI อย่างน้อย 3 ตัว' : 'เพิ่มได้จากปุ่ม “＋ เพิ่ม” ด้านล่าง'}</span></div>`;
+  const iout = new Map(); state.iopen.forEach(l => iout.set(l.model_id, (iout.get(l.model_id) || 0) + ilRem(l)));
+  const rows = list.map(m => {
+    const a = state.avail.get(m.id) || {}, res = a.reserved || 0, lv = stockLvl(m.stock);
+    const sub = itm
+      ? [m.returnable ? (iout.get(m.id) ? `ยืมอยู่ ${num(iout.get(m.id))}` : 'ต้องคืน') : 'ใช้แล้วหมด', res && `จอง ${num(res)}`].filter(Boolean)
+      : [`ลง IMEI ${num(regOf(m.id))}`, unregOf(m.id) && `<em>ยังไม่ลง ${num(unregOf(m.id))}</em>`, out.get(m.id) && `เบิกอยู่ ${num(out.get(m.id))}`, res && `จอง ${num(res)}`].filter(Boolean);
+    return `<button class="srow ${m.active ? '' : 'off'}" data-act="stkSheet" data-id="${m.id}">
+      <span class="srow-l"><b>${itm ? '🪑 ' : ''}${hl(m.name, q)}${m.active ? '' : ' <span class="badge">ปิด</span>'}</b><small>${sub.join(' · ')}${res > m.stock ? ' · <i class="bad">ไม่พอจ่าย</i>' : ''}</small></span>
+      <span class="srow-n ${lv}"><b>${num(m.stock)}</b><small>${itm ? esc(m.unit) : 'เหลือ'}</small></span><span class="srow-go" aria-hidden="true">›</span></button>`;
   }).join('');
+  return imeiBox + (list.length ? `<div class="card slist">${q && !itm ? '<div class="hits-h"><b>รุ่น</b><span>' + list.length + ' รุ่น</span></div>' : ''}${rows}</div>` : '');
+}
+// เมนูของรุ่น (แตะแถว)
+function stkSheet(id) {
+  const m = state.modelMap.get(+id); if (!m) return;
+  const itm = m.kind === 'item', a = state.avail.get(m.id) || {};
+  showDialog(`<h2>${itm ? '🪑 ' : ''}${esc(m.name)}</h2>
+    <div class="sheet-n"><div><b>${num(m.stock)}</b><small>คงเหลือ${itm ? ' (' + esc(m.unit) + ')' : ''}</small></div>
+      ${itm ? `<div><b>${num(state.iopen.filter(l => l.model_id === m.id).reduce((x, l) => x + ilRem(l), 0))}</b><small>ยืมอยู่</small></div>` : `<div><b>${num(regOf(m.id))}</b><small>ลง IMEI</small></div><div><b>${num(state.open.filter(l => l.model_id === m.id).length)}</b><small>ถูกเบิก</small></div>`}
+      <div><b>${num(a.reserved || 0)}</b><small>จองแล้ว</small></div></div>
+    <div class="sheet-b">
+    ${itm ? `<button class="primary big" data-act="stockDlg" data-id="${m.id}">± รับเข้า / ตัดออก</button><button class="big" data-act="itemDlg" data-id="${m.id}">✎ แก้ไขของใช้</button>`
+      : `<button class="primary big" data-act="rcvGo" data-id="${m.id}">📥 รับเข้า IMEI</button><button class="big" data-act="imeiDlg" data-id="${m.id}">📋 ดู / แก้ IMEI (${num(regOf(m.id))})</button>
+         <button class="big" data-act="stockDlg" data-id="${m.id}">± ปรับจำนวน (ไม่มี IMEI)</button><button class="big" data-act="modelDlg" data-id="${m.id}">✎ แก้ไขรุ่น</button>`}
+    <button class="big ghost" data-act="closeDlg">ปิด</button></div>`);
 }
 const renderStockList = () => { const e = $('#stockList'); if (e) e.innerHTML = stockListHtml(); };
 function viewStock() {
   const itm = state.stockTab === 'item', tabs = `<div class="seg stk-tabs"><button data-act="stockTab" data-t="device" class="${itm ? '' : 'on'}">📱 เครื่อง (IMEI)</button><button data-act="stockTab" data-t="item" class="${itm ? 'on' : ''}">🪑 ของใช้ / อุปกรณ์</button></div>`;
   if (itm) { const its = state.models.filter(m => m.kind === 'item'), ni = state.newItem, out = state.iopen.reduce((a, l) => a + ilRem(l), 0);
-    return errBanner() + tabs + `<div class="stats"><div><b>${its.filter(m => m.active).length}</b><small>รายการ</small></div><div><b>${num(its.filter(m => m.active).reduce((a, m) => a + m.stock, 0))}</b><small>คงเหลือรวม</small></div><div><b>${num(out)}</b><small>ถูกยืมอยู่</small></div></div>
+    return errBanner() + tabs + `<div class="sbox"><input data-bind="sq" type="search" placeholder="🔍 ค้นหาของใช้ (พิมพ์บางส่วนได้)" value="${esc(state.sq)}" autocomplete="off" enterkeyhint="search">${state.sq ? '<button class="ghost" data-act="sqClear" aria-label="ล้างคำค้น">✕</button>' : ''}</div><div class="stats"><div><b>${its.filter(m => m.active).length}</b><small>รายการ</small></div><div><b>${num(its.filter(m => m.active).reduce((a, m) => a + m.stock, 0))}</b><small>คงเหลือรวม</small></div><div><b>${num(out)}</b><small>ถูกยืมอยู่</small></div></div>
+
+    <div id="stockList">${stockListHtml()}</div>
     <details class="card" style="padding:12px 14px" ${its.length ? '' : 'open'}><summary style="cursor:pointer;font-weight:700">＋ เพิ่มของใช้ใหม่</summary>
       <label style="margin:10px 0 8px">ชื่อ<input data-bind="newItem.name" value="${esc(ni.name)}" placeholder="เช่น เก้าอี้พับ, บูธ 3x3, โต๊ะ, ป้ายตั้ง"></label>
       <div class="row" style="margin:0"><label style="margin:0">หน่วย<input data-bind="newItem.unit" value="${esc(ni.unit)}" placeholder="ตัว / ชุด / ใบ" list="units"></label>
       <label style="margin:0">จำนวนตั้งต้น<input data-bind="newItem.qty" type="number" inputmode="numeric" min="0" value="${esc(ni.qty)}" placeholder="0"></label></div>
       <datalist id="units">${['ตัว', 'ชุด', 'ชิ้น', 'ใบ', 'อัน', 'ม้วน', 'กล่อง', 'แผ่น'].map(u => `<option value="${u}">`).join('')}</datalist>
       <div class="seg" style="margin:12px 0 0"><button data-act="niRet" data-v="1" class="${ni.ret ? 'on' : ''}">↩ ต้องคืน<br><small>เก้าอี้ บูธ โต๊ะ</small></button><button data-act="niRet" data-v="0" class="${ni.ret ? '' : 'on'}">✓ ใช้แล้วหมด<br><small>ถุง สติกเกอร์ ของแจก</small></button></div>
-      <button class="primary big" data-act="addItem">＋ เพิ่มของใช้</button></details>
-    <input data-bind="sq" placeholder="🔍 ค้นหาของใช้" value="${esc(state.sq)}" style="margin:0 0 12px">
-    <div id="stockList">${stockListHtml()}</div>`; }
+      <button class="primary big" data-act="addItem">＋ เพิ่มของใช้</button></details>`; }
   const act = devModels().filter(m => m.active), tot = act.reduce((a, m) => a + m.stock, 0), reg = act.reduce((a, m) => a + regOf(m.id), 0);
-  return errBanner() + tabs + `<div class="row" style="margin:0 0 14px"><button class="primary big" data-act="rcvGo" style="margin:0;flex:3">📥 รับเข้าสต็อก (ยิง IMEI)</button><button class="big" data-view="import" style="margin:0;flex:2">📄 Excel</button></div>
+  return errBanner() + tabs + `<div class="sbox"><input data-bind="sq" type="search" placeholder="🔍 ค้นหารุ่น หรือ IMEI (พิมพ์บางส่วนได้)" value="${esc(state.sq)}" autocomplete="off" enterkeyhint="search">${state.sq ? '<button class="ghost" data-act="sqClear" aria-label="ล้างคำค้น">✕</button>' : ''}</div><div class="row" style="margin:0 0 14px"><button class="primary big" data-act="rcvGo" style="margin:0;flex:3">📥 รับเข้าสต็อก (ยิง IMEI)</button><button class="big" data-view="import" style="margin:0;flex:2">📄 Excel</button></div>
   <div class="stats"><div><b>${num(tot)}</b><small>คงเหลือทั้งหมด</small></div><div><b>${num(reg)}</b><small>ลง IMEI แล้ว</small></div><div><b>${num(state.open.length)}</b><small>ถูกเบิกอยู่</small></div></div>
+
+  <div id="stockList">${stockListHtml()}</div>
   <details class="card" style="padding:12px 14px" ${devModels().length ? '' : 'open'}><summary style="cursor:pointer;font-weight:700">＋ เพิ่มรุ่นใหม่</summary>
     <div class="row" style="margin:10px 0 0"><label style="flex:2;margin:0">ชื่อรุ่น<input data-bind="newModel" value="${esc(state.newModel)}" placeholder="เช่น iPhone 15 128GB"></label>
     <label style="margin:0">จำนวนตั้งต้น<input data-bind="newQty" type="number" inputmode="numeric" min="0" value="${esc(state.newQty)}" placeholder="0"></label></div>
     <small style="margin-top:6px">ใส่ 0 แล้วค่อยกด “รับเข้า IMEI” ได้ · จำนวนตั้งต้นนับเป็นของเดิมที่ยังไม่ลง IMEI</small>
-    <button class="primary big" data-act="addModel">＋ เพิ่มรุ่น</button></details>
-  <input data-bind="sq" placeholder="🔍 ค้นหารุ่น" value="${esc(state.sq)}" style="margin:0 0 12px">
-  <div id="stockList">${stockListHtml()}</div>`;
+    <button class="primary big" data-act="addModel">＋ เพิ่มรุ่น</button></details>`;
 }
 
 /* รับเข้าสต็อกด้วยการยิง IMEI */
@@ -1037,6 +1066,112 @@ async function readImportFile(file) {
   } catch (e) { state.imp = null; renderImp(); toast('อ่านไฟล์ไม่ได้: ' + (e.message || e), true); }
 }
 
+/* ---------- นำเข้า Activate จาก Excel ---------- */
+const canActWrite = () => !isViewer() && (isIssuer() || state.actAccess !== 'issuer');
+function actTemplate() {
+  const H = v => ({ v, s: 1 }), T = v => ({ v, s: 2 }), I = () => ({ v: '', s: 3 });
+  const rows = [[H('ลำดับ'), H('IMEI / ซีเรียล'), H('รุ่น'), H('สี'), H('วันที่ Activate'), H('หมายเหตุ')]];
+  for (let k = 1; k <= 100; k++) rows.push([{ v: k, s: 2, n: 1 }, I(), T(''), T(''), T(''), T('')]);
+  const names = devModels().filter(m => m.active).map(m => m.name);
+  const guide = [[{ v: 'วิธีใช้ตารางนำเข้า Activate', s: 4 }], [], ...[
+    '1) กรอก 1 เครื่องต่อ 1 แถว: IMEI (ช่องเหลือง) · รุ่น · สี — ต้องมีครบ 3 ช่องนี้',
+    '2) รุ่น เลือกจากรายการได้ (ตรงกับชื่อรุ่นในสต็อก) หรือพิมพ์เองก็ได้',
+    '3) วันที่ Activate ไม่บังคับ — เว้นว่าง = วันที่นำเข้า · ใส่แบบ 25/11/2569 หรือ 25/11/2026 หรือ 2026-11-25 (มีเวลาได้ เช่น 25/11/2569 14:30)',
+    '4) IMEI ที่ Activate ไปแล้ว / ซ้ำในไฟล์ / วันที่ในอนาคต จะถูกข้าม และแจ้งให้เห็นก่อนกดนำเข้า',
+    '5) ตั้งคอลัมน์ IMEI เป็นข้อความ เพื่อไม่ให้ Excel แปลงเลขยาวเป็น 3.57E+14',
+    '6) บันทึกไฟล์ แล้วไปที่ แอป → Activate → นำเข้าหลายเครื่องจาก Excel → เลือกไฟล์นี้',
+    `ไฟล์สร้างเมื่อ ${new Date().toLocaleString('th-TH')} · v${APP_VER}`].map(t => [{ v: t, s: 5 }])];
+  downloadBlob(`ตาราง-Activate-${todayISO()}.xlsx`, XL.workbook([
+    { name: 'Activate', widths: [8, 24, 30, 16, 20, 26], rows, freeze: true, validation: names.length ? { sqref: 'C2:C2000', formula: `'รายชื่อรุ่น'!$A$2:$A$${names.length + 1}` } : null },
+    { name: 'รายชื่อรุ่น', widths: [40], rows: [[{ v: 'รุ่นในระบบ', s: 1 }], ...names.map(n => [{ v: n, s: 2 }])] },
+    { name: 'วิธีใช้', widths: [120], rows: guide }]));
+  toast('ดาวน์โหลดตารางแล้ว — กรอกแล้วนำเข้ากลับมา');
+}
+// วันที่จาก Excel: เลขวันที่ของ Excel / 25/11/2569 / 25/11/2026 14:30 / 2026-11-25 → ISO (ไม่ใส่ = null) · ผิดรูปแบบ = 'bad'
+function parseActDate(v) {
+  v = String(v ?? '').trim(); if (!v) return null;
+  let d;
+  if (/^\d+(\.\d+)?$/.test(v) && +v > 20000 && +v < 80000) { const u = new Date(Math.round((+v - 25569) * 864e5)); d = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), u.getUTCHours() || 12, u.getUTCMinutes()); }
+  else {
+    let m = v.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})(?:\s+(\d{1,2})[:.](\d{2}))?/), y, mo, da;
+    if (m) { da = +m[1]; mo = +m[2]; y = +m[3]; }
+    else if ((m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/))) { y = +m[1]; mo = +m[2]; da = +m[3]; }
+    else return 'bad';
+    if (y < 100) y += y >= 60 ? 2500 : 2000;
+    if (y > 2400) y -= 543;
+    d = new Date(y, mo - 1, da, m[4] ? +m[4] : 12, m[5] ? +m[5] : 0);
+    if (d.getMonth() !== mo - 1 || d.getDate() !== da) return 'bad';
+  }
+  if (isNaN(d) || d.getFullYear() < 2000) return 'bad';
+  return d.toISOString();
+}
+function readActRows(book) {
+  const sh = book.sheets.find(x => /activate/i.test(x.name)) || book.sheets.find(x => x.rows.some(r => (r || []).some(c => /imei/i.test(c)))) || book.sheets[0];
+  if (!sh) throw new Error('ไม่พบข้อมูลในไฟล์');
+  const rows = sh.rows, h = rows.findIndex(r => (r || []).some(c => /imei|ซีเรียล|serial/i.test(String(c))));
+  if (h < 0) throw new Error('ไม่พบหัวคอลัมน์ IMEI — ใช้ตารางที่ดาวน์โหลดจากระบบ');
+  const hd = rows[h].map(c => String(c || '')), col = re => hd.findIndex(c => re.test(c));
+  const ci = col(/imei|ซีเรียล|serial/i), cm = col(/รุ่น|model/i), cc = col(/สี|colou?r/i), cd = col(/วันที่|date/i), cn = col(/หมายเหตุ|note/i);
+  const out = [];
+  for (let i = h + 1; i < rows.length; i++) { const r = rows[i] || [], g = c => c >= 0 ? String(r[c] ?? '').trim() : '';
+    if (!g(ci) && !g(cm) && !g(cc)) continue;
+    out.push({ line: i + 1, imei: g(ci), model: g(cm), color: g(cc), date: g(cd), note: g(cn) }); }
+  return { sheet: sh.name, items: out };
+}
+function analyzeActImp() {
+  const im = state.actImp; if (!im) return;
+  const byName = new Map(devModels().map(m => [m.name.trim().toLowerCase(), m.name])), seen = new Set(), had = new Map(state.acts.map(a => [a.imei, a]));
+  im.ok = []; im.bad = [];
+  for (const it of im.items) {
+    const raw = it.imei.replace(/\s/g, ''), s = raw.toUpperCase(), at = parseActDate(it.date);
+    let why = '';
+    if (!raw) why = 'ไม่ได้กรอก IMEI';
+    else if (/e\+?\d+$/i.test(raw) && /\./.test(raw)) why = 'Excel แปลงเป็นตัวเลขวิทยาศาสตร์ (ตั้งคอลัมน์ IMEI เป็นข้อความ)';
+    else if (!/^[A-Z0-9-]{5,30}$/.test(s)) why = 'IMEI ไม่ถูกต้อง';
+    else if (seen.has(s)) why = 'ซ้ำในไฟล์';
+    else if (had.has(s)) why = `Activate ไปแล้ว (${dShort(had.get(s).activated_at)})`;
+    else if (!it.model) why = 'ไม่ได้ระบุรุ่น';
+    else if (!it.color) why = 'ไม่ได้ระบุสี';
+    else if (at === 'bad') why = `วันที่ “${it.date}” อ่านไม่ได้`;
+    else if (at && new Date(at) > new Date(Date.now() + 6e5)) why = 'วันที่อยู่ในอนาคต';
+    if (why) { im.bad.push({ line: it.line, imei: s || '-', why }); continue; }
+    seen.add(s);
+    im.ok.push({ line: it.line, imei: s, model: byName.get(it.model.toLowerCase()) || it.model, known: byName.has(it.model.toLowerCase()), color: it.color, note: it.note, at });
+  }
+}
+function actImpPreviewHtml() {
+  const im = state.actImp; if (!im) return '';
+  const g = new Map(); im.ok.forEach(r => { const k = r.model; const x = g.get(k) || { n: 0, known: r.known }; x.n++; g.set(k, x); });
+  const back = im.ok.filter(r => r.at).length;
+  return `<div class="imp-file">📄 <b>${esc(im.fileName)}</b><small>ชีต “${esc(im.sheet)}” · ${im.items.length} แถว${back ? ` · ลงวันที่ย้อนหลัง ${back} เครื่อง` : ''}</small></div>
+    ${g.size ? `<table class="imp-t"><tr><th>รุ่น</th><th class="r">เครื่อง</th></tr>${[...g].sort((a, b) => b[1].n - a[1].n).map(([k, x]) => `<tr><td class="txt">${esc(k)}${x.known ? '' : ' <span class="badge">นอกสต็อก</span>'}</td><td class="r">${num(x.n)}</td></tr>`).join('')}</table>` : ''}
+    ${im.bad.length ? `<details class="imp-bad" ${im.ok.length ? '' : 'open'}><summary><b>${im.bad.length} แถวมีปัญหา</b> — จะไม่ถูกนำเข้า (แตะเพื่อดู)</summary>
+      <table class="imp-t">${im.bad.slice(0, 300).map(b => `<tr><td>แถว ${b.line}</td><td>${esc(b.imei)}</td><td class="txt">${esc(b.why)}</td></tr>`).join('')}</table></details>` : ''}
+    <div class="cta cta-static" style="margin-top:12px"><div class="sum"><span>${g.size} รุ่น · ${im.bad.length ? `ข้าม ${im.bad.length}` : 'ไม่มีปัญหา'}</span><b>${num(im.ok.length)} เครื่อง</b></div>
+    <button class="primary big" data-act="actImpGo" ${im.ok.length ? '' : 'disabled'}>✅ นำเข้า Activate ${num(im.ok.length)} เครื่อง</button></div>`;
+}
+const renderActImp = () => { analyzeActImp(); const e = $('#actImpPreview'); if (e) e.innerHTML = actImpPreviewHtml(); };
+function viewActImp() {
+  if (!canActWrite()) return `<div class="empty"><i>🔒</i><b>บัญชีนี้นำเข้า Activate ไม่ได้</b></div>`;
+  return errBanner() + `<button class="ghost" data-view="act" style="margin-bottom:8px">← กลับไปหน้า Activate</button>
+  <section class="card"><h2>① ดาวน์โหลดตาราง</h2>
+    <p class="hint">ตารางมีคอลัมน์ IMEI · รุ่น · สี · วันที่ Activate · หมายเหตุ — กรอก 1 เครื่องต่อ 1 แถว · วันที่เว้นว่างได้ (= วันที่นำเข้า)</p>
+    <button class="primary big" data-act="actTpl" style="margin-top:0">⬇️ ดาวน์โหลดตาราง Excel</button></section>
+  <section class="card"><h2>② นำเข้าไฟล์ที่กรอกแล้ว</h2>
+    <label class="filebtn">📂 เลือกไฟล์ (.xlsx หรือ .csv)<input type="file" id="actImpFile" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden></label>
+    <div id="actImpPreview">${actImpPreviewHtml()}</div></section>`;
+}
+async function readActImpFile(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    const book = /\.csv$/i.test(file.name) || file.type === 'text/csv' ? XL.readCsv(new TextDecoder().decode(buf)) : await XL.readXlsx(buf);
+    const r = readActRows(book);
+    if (!r.items.length) throw new Error('ไม่พบแถวที่มีข้อมูล');
+    state.actImp = { fileName: file.name, ...r }; renderActImp();
+    toast(`อ่านไฟล์แล้ว ${r.items.length} แถว — ตรวจรายการก่อนกดนำเข้า`);
+  } catch (e) { state.actImp = null; renderActImp(); toast('อ่านไฟล์ไม่ได้: ' + (e.message || e), true); }
+}
+
 /* ---------- Activate ---------- */
 const actMine = a => a.created_by === state.session?.user?.id;
 const isViewer = () => state.role === 'viewer';
@@ -1156,7 +1291,7 @@ function shPreview() {
 function viewAct() {
   if (isIssuer() && state.actShares == null) setTimeout(loadActShare, 0);
   return errBanner() + `<div class="stats" id="actCount">${actStatsHtml()}</div>
-  ${isViewer() ? '<p class="act-info" style="margin:0 0 12px">👁 บัญชีนี้ดูได้อย่างเดียว</p>' : `<section class="card"><h2>บันทึก Activate</h2><p class="hint">กรอกครบ รุ่น · IMEI · สี แล้วกดบันทึก = <b>Activated</b> ทันที</p><div id="actForm">${actFormHtml()}</div></section>`}
+  ${isViewer() ? '<p class="act-info" style="margin:0 0 12px">👁 บัญชีนี้ดูได้อย่างเดียว</p>' : `<button class="act-imp-btn" data-view="actimp">📄 นำเข้าหลายเครื่องจาก Excel <span>›</span></button><section class="card"><h2>บันทึก Activate</h2><p class="hint">กรอกครบ รุ่น · IMEI · สี แล้วกดบันทึก = <b>Activated</b> ทันที</p><div id="actForm">${actFormHtml()}</div></section>`}
   <section class="card"><h2>สถานะ Activate แยกตามรุ่น</h2><div id="actSum">${actSummaryHtml()}</div></section>
   ${isIssuer() ? `<details class="card act-admin" ${state.actShares?.some(x => x.on) ? 'open' : ''}><summary><b>🔒 สิทธิ์การดู & ลิงก์แชร์<span id="shCnt">${shCntTxt()}</span></b></summary><div id="actAdmin">${actAdminHtml()}</div></details>` : ''}
   <section class="card" style="padding:14px 12px"><h2>รายการ IMEI</h2>
@@ -1404,7 +1539,7 @@ function viewNews() {
     ${list.length ? list.map(annCardHtml).join('') : '<div class="empty"><i>📢</i><b>ยังไม่มีประกาศ</b><span>ประกาศเครื่องเข้าใหม่จะแสดงที่นี่</span></div>'}`;
 }
 
-const views = { act: viewAct, import: viewImport, receive: viewReceive, news: viewNews, request: viewRequest, requests: viewRequests, fulfill: viewFulfill, return: viewReturn, out: viewOut, stock: viewStock, history: viewHistory, settings: viewSettings };
+const views = { act: viewAct, actimp: viewActImp, import: viewImport, receive: viewReceive, news: viewNews, request: viewRequest, requests: viewRequests, fulfill: viewFulfill, return: viewReturn, out: viewOut, stock: viewStock, history: viewHistory, settings: viewSettings };
 function render() {
   document.body.classList.toggle('noauth', !state.session);
   if (state.session) fixView();
@@ -1872,6 +2007,21 @@ const actions = {
     state.newModel = ''; state.newQty = ''; await refresh(); render(); toast('เพิ่มรุ่น ' + name);
   }),
   stockDlg: d => stockDlg(d.id),
+  stkSheet: d => stkSheet(d.id),
+  actTpl: () => actTemplate(),
+  actImpGo: () => guarded(async () => {
+    const im = state.actImp; if (!im?.ok.length) return;
+    let added = 0, skipped = [];
+    for (let i = 0; i < im.ok.length; i += 500) {
+      const part = im.ok.slice(i, i + 500); toast(`กำลังนำเข้า ${Math.min(i + 500, im.ok.length)} / ${im.ok.length}...`);
+      const r = await rpc('act_import', { p_rows: part.map(x => ({ line: x.line, imei: x.imei, model: x.model, color: x.color, note: x.note, at: x.at })), p_by: opName() });
+      added += r.added; skipped = skipped.concat(r.skipped || []);
+    }
+    state.actImp = null; await loadActs(); go('act');
+    toast(`นำเข้า Activate แล้ว ${num(added)} เครื่อง${skipped.length ? ` · ข้าม ${skipped.length} (เช่น แถว ${skipped[0].line}: ${skipped[0].why})` : ''}`, !!skipped.length && !added);
+  }),
+  sqClear: () => { state.sq = ''; const i = $('[data-bind=sq]'); if (i) { i.value = ''; i.focus(); } renderStockList(); },
+  imeiHit: d => { if (d.p) personDlg(d.p); else if (d.id) devEditDlg(d.imei, +d.id); },
   stockTab: d => { state.stockTab = d.t; state.sq = ''; render(); },
   niRet: d => { state.newItem.ret = d.v === '1'; document.querySelectorAll('[data-act=niRet]').forEach(b => b.classList.toggle('on', b.dataset.v === d.v)); },
   addItem: () => guarded(async () => {
@@ -2169,6 +2319,7 @@ function onBind(e) {
   if (t.dataset.reti) { const l = state.iopen.find(x => x.id === +t.dataset.reti); if (!l) return;
     const v = Math.max(0, Math.min(ilRem(l), Math.floor(+t.value || 0))); if (v) state.retItems[l.id] = v; else delete state.retItems[l.id]; saveDraft();
     if (e.type === 'change') renderRet(); else { const b = $('#retSum'); if (b) b.innerHTML = retSumHtml(); } return; }
+  if (t.id === 'actImpFile' && e.type === 'change') { const f = t.files && t.files[0]; t.value = ''; if (f) readActImpFile(f); return; }
   if (t.id === 'anFiles' && e.type === 'change') {
     const r = state.annDraft; if (!r) return;
     const files = [...t.files].slice(0, 6 - r.keep.length - r.add.length); t.value = '';
@@ -2202,7 +2353,7 @@ function onBind(e) {
   if (b === 'outQ') renderOutList();
   else if (b === 'hq' || b === 'ht') renderHistoryList();
   else if (b === 'pq') renderReqList();
-  else if (b === 'sq') renderStockList();
+  else if (b === 'sq') { renderStockList(); const bx = t.closest('.sbox'); if (bx) { const x = bx.querySelector('[data-act=sqClear]'); if (state.sq && !x) bx.insertAdjacentHTML('beforeend', '<button class="ghost" data-act="sqClear" aria-label="ล้างคำค้น">✕</button>'); else if (!state.sq && x) x.remove(); } }
   else if (b === 'actQ') renderActs();
   else if (b === 'rcvQ') { const pl = $('#rcvModels'); if (pl) pl.innerHTML = rcvModelsHtml(); }
   else if (b === 'retQ') { const pl = $('#plist'); if (pl) pl.innerHTML = plistHtml(); }

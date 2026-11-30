@@ -605,6 +605,35 @@ begin
   return v_id;
 end $$;
 
+-- v4.5 นำเข้า Activate จาก Excel ทีละหลายแถว: [{line, imei, model, color, note, at}] — แถวที่ไม่ผ่านจะถูกข้าม (บอกเหตุผล) ไม่ทำให้ทั้งชุดล้ม
+create or replace function public.act_import(p_rows jsonb, p_by text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r jsonb; v_imei text; v_model text; v_mid bigint; v_color text; v_at timestamptz; v_add int := 0; v_skip jsonb := '[]'; a activations%rowtype;
+begin
+  if auth.uid() is null then raise exception 'ต้องเข้าสู่ระบบก่อน'; end if;
+  if is_viewer() then raise exception 'บัญชีผู้ดู Activate ดูได้อย่างเดียว'; end if;
+  if act_access() = 'issuer' and not is_issuer() then raise exception 'การ Activate เปิดให้เฉพาะผู้จ่ายเบิก'; end if;
+  if jsonb_typeof(p_rows) <> 'array' then raise exception 'ข้อมูลไม่ถูกต้อง'; end if;
+  if jsonb_array_length(p_rows) > 2000 then raise exception 'นำเข้าได้ครั้งละไม่เกิน 2000 แถว'; end if;
+  for r in select * from jsonb_array_elements(p_rows) loop
+    v_imei := upper(regexp_replace(coalesce(r->>'imei', ''), '\s', '', 'g'));
+    v_model := trim(coalesce(r->>'model', '')); v_color := trim(coalesce(r->>'color', ''));
+    begin v_at := nullif(r->>'at', '')::timestamptz; exception when others then v_at := null; end;
+    if v_imei !~ '^[A-Z0-9-]{5,30}$' then v_skip := v_skip || jsonb_build_object('line', r->'line', 'imei', v_imei, 'why', 'IMEI ไม่ถูกต้อง'); continue; end if;
+    select * into a from activations where imei = v_imei;
+    if found then v_skip := v_skip || jsonb_build_object('line', r->'line', 'imei', v_imei, 'why', 'Activate ไปแล้วเมื่อ ' || to_char(a.activated_at at time zone 'Asia/Bangkok', 'DD/MM/YYYY')); continue; end if;
+    if v_model = '' then v_skip := v_skip || jsonb_build_object('line', r->'line', 'imei', v_imei, 'why', 'ไม่ได้ระบุรุ่น'); continue; end if;
+    if v_color = '' then v_skip := v_skip || jsonb_build_object('line', r->'line', 'imei', v_imei, 'why', 'ไม่ได้ระบุสี'); continue; end if;
+    if v_at is not null and v_at > now() + interval '10 minutes' then v_skip := v_skip || jsonb_build_object('line', r->'line', 'imei', v_imei, 'why', 'วันที่อยู่ในอนาคต'); continue; end if;
+    select id, name into v_mid, v_model from models where lower(trim(name)) = lower(v_model) and kind = 'device' order by active desc, id limit 1;
+    if v_mid is null then v_model := trim(coalesce(r->>'model', '')); end if;
+    insert into activations(imei, model_id, model, color, note, by_name, activated_at)
+    values (v_imei, v_mid, v_model, v_color, coalesce(trim(r->>'note'), ''), coalesce(trim(p_by), ''), coalesce(v_at, now()));
+    v_add := v_add + 1; v_mid := null;
+  end loop;
+  return jsonb_build_object('added', v_add, 'skipped', v_skip);
+end $$;
+
 -- แก้ไขรายการ (วันที่ / รุ่น / สี / หมายเหตุ): ผู้จ่ายเบิก หรือคนที่บันทึกเอง
 create or replace function public.act_update(p_id bigint, p_model_id bigint, p_model text, p_color text, p_note text, p_at timestamptz)
 returns void language plpgsql security definer set search_path = public as $$
@@ -1228,6 +1257,8 @@ grant execute on function public.act_share_list()                              t
 grant execute on function public.act_share_save(bigint,text,text[],boolean,boolean) to authenticated;
 grant execute on function public.act_share_delete(bigint)                      to authenticated;
 revoke all on function public.act_delete_many(bigint[])                        from public, anon;
+revoke all on function public.act_import(jsonb,text)                           from public, anon;
+grant execute on function public.act_import(jsonb,text)                        to authenticated;
 revoke all on function public.dev_edit(text,text,bigint,text)                  from public, anon;
 revoke all on function public.dev_delete(text[],boolean,text)                  from public, anon;
 revoke all on function public.act_delete(bigint)                               from public, anon;
