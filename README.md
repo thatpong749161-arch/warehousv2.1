@@ -201,3 +201,7 @@ vercel.json          build/headers
 ## v4.3.1 — ชื่อแท็บเว็บ
 - ชื่อในแท็บเว็บและชื่อแอปบนมือถือเปลี่ยนเป็น "Lemon iT"
 - อัปเดต: อัปโหลด index.html, manifest.webmanifest, app.js, sw.js (ไม่ต้องรัน SQL)
+
+## v4.3.2 — ชื่อแท็บเว็บ
+- ชื่อในแท็บเว็บและชื่อแอปบนมือถือเป็น "WarehouseLemoniT"
+- อัปเดต: อัปโหลด index.html, manifest.webmanifest, app.js, sw.js (ไม่ต้องรัน SQL)

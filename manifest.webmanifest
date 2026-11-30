@@ -1,6 +1,6 @@
 {
-  "name": "Lemon iT",
-  "short_name": "Lemon iT",
+  "name": "WarehouseLemoniT",
+  "short_name": "WarehouseLemoniT",
   "description": "เบิก/คืนเครื่องด้วยการสแกน IMEI",
   "start_url": "./",
   "scope": "./",
