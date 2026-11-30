@@ -180,3 +180,7 @@ vercel.json          build/headers
 - build.js: กรณีไฟล์อยู่หน้าแรกของ repo (ไม่มีโฟลเดอร์ public/) เดิมคัดลอกแค่ 7 ไฟล์ → รูปโลโก้ไม่ถูกคัดลอก ตอนนี้คัดลอกไฟล์เว็บทุกไฟล์ (รูป .png .jpg .svg ฯลฯ)
 - sw.js: แคชออฟไลน์ทีละไฟล์ ไฟล์ไหนหายก็ข้าม (เดิมหายไฟล์เดียว อัปเดตทั้งชุดล้ม)
 - อัปโหลดให้ครบ: build.js, app.js, sw.js และรูป konglok.png, konglok-mark.png, konglok-w.png, lemonit.png, icon-192.png, icon-512.png
+
+## v4.1.2 — หัวแอปเป็นโลโก้ KONGLOK
+- เอาคำว่า "เบิก/คืนเครื่อง" ออกจากหัวแอป ใช้โลโก้ KONGLOK Warehouse & Service (ตัวหนังสือขาว) แทน
+- อัปเดต: อัปโหลดไฟล์ใน 2-GitHub ขึ้น GitHub (ไม่ต้องรัน SQL) — ต้องมีรูป konglok-w.png ด้วย
