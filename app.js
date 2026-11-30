@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '3.3.0';
+const APP_VER = '4.0.1';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -1215,7 +1215,7 @@ function renderPublic() {
   const p = state.pub;
   $('#app').innerHTML = !p ? '<p class="muted center" style="margin-top:40px">กำลังโหลด...</p>'
     : !p.ok ? `<div class="empty" style="margin-top:24px"><i>🔒</i><b>ลิงก์นี้ปิดใช้งานแล้ว หรือไม่ถูกต้อง</b><span>${p.err ? esc(p.err) : 'ขอลิงก์ใหม่จากผู้ดูแล'}</span></div>`
-    : `<div class="news-hero"><div><small>${ORG ? esc(ORG) + ' · ' : ''}ดูอย่างเดียว</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#cfd6dc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
+    : `<div class="news-hero"><div><small>${ORG ? esc(ORG) + ' · ' : ''}ดูอย่างเดียว</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
       <div class="stats" id="actCount">${actStatsHtml()}</div>
       <section class="card"><h2>แยกตามรุ่น</h2><div id="actSum">${actSummaryHtml()}</div></section>
       <section class="card" style="padding:14px 12px"><h2>รายการ IMEI</h2>
@@ -1543,7 +1543,7 @@ function modelDlg(id) {
 }
 
 /* ---------- พิมพ์เอกสาร (A4) ---------- */
-const PRINT_MARK = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="4" rx="1" fill="#ffc20e"/><rect x="4.5" y="9.6" width="15" height="10.4" rx="1" fill="#ffc20e"/><rect x="4.5" y="9.6" width="15" height="2.8" fill="#ffdf73"/><rect x="10" y="13.8" width="4" height="2.2" fill="#101820"/></svg>';
+const PRINT_MARK = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="4" rx="1" fill="#ff9d4d"/><rect x="4.5" y="9.6" width="15" height="10.4" rx="1" fill="#ff9d4d"/><rect x="4.5" y="9.6" width="15" height="2.8" fill="#ffc28f"/><rect x="10" y="13.8" width="4" height="2.2" fill="#141414"/></svg>';
 const imeiFmt = s => /^\d{15}$/.test(s) ? `${s.slice(0, 2)} ${s.slice(2, 8)} ${s.slice(8, 14)} ${s.slice(14)}` : s;
 // cells: [label, value, span] — span: ไม่ใส่ = 1 ช่อง, 2 = 2 ช่อง, 1/true = เต็มแถว
 function metaGrid(cells, cols = 3) {
@@ -1563,84 +1563,84 @@ const sheetHead = ({ title, en, no, sub, status }) => `<header class="hd"><div c
   <div class="docno"><small>เลขที่เอกสาร</small><div class="v">${esc(no)}</div>${status || ''}</div></header>`;
 const signBox = (a, b) => `<div class="sign">${[a, b].map(t => `<div><div class="ttl">${t}</div><div class="ln"></div>
   <div class="nm"><span>( ........................................ )</span><span>วันที่ ____ / ____ / ______</span></div></div>`).join('')}</div>`;
-const PRINT_CSS = `@page{size:A4;margin:13mm 13mm 15mm;@bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9.5px "IBM Plex Sans Thai",sans-serif;color:#4a5560}}
+const PRINT_CSS = `page{size:A4;margin:13mm 13mm 15mm;bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9.5px "Prompt","Noto Sans Thai",sans-serif;color:#57524c}}
 *{box-sizing:border-box}
-:root{--ink:#101820;--mut:#3b4651;--line:#d5dbe0;--soft:#e9edf0;--yel:#ffc20e}
-body{font:12.5px/1.6 "IBM Plex Sans Thai","Noto Sans Thai",system-ui,sans-serif;color:var(--ink);margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.mono,.imei,.docno .v,.kicker,td.n,.pill b,.q{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+:root{--ink:#141414;--mut:#4a4540;--line:#e2ddd7;--soft:#f1ede8;--yel:#ff9d4d}
+body{font:12.5px/1.6 "Prompt","Noto Sans Thai","Sukhumvit Set","Leelawadee UI",system-ui,sans-serif;color:var(--ink);margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.mono,.imei,.docno .v,.kicker,td.n,.pill b,.q{font-family:"JetBrains Mono","IBM Plex Mono",ui-monospace,Menlo,monospace}
 .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:16px;border-bottom:1px solid var(--line);position:relative}
 .hd::after{content:"";position:absolute;left:0;bottom:-1px;width:64px;height:3px;background:var(--yel);border-radius:2px}
 .brand{display:flex;gap:14px;align-items:center}
 .mark{width:48px;height:48px;border-radius:13px;background:var(--ink);display:grid;place-items:center;flex:none}
 .mark svg{width:28px;height:28px}
-.kicker{font-weight:600;font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mut);margin-bottom:5px}
-h1{font-size:25px;line-height:1.1;margin:0;font-weight:700;letter-spacing:-.01em}
+.kicker{font-weight:500;font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mut);margin-bottom:5px}
+h1{font-size:25px;line-height:1.1;margin:0;font-weight:600;letter-spacing:-.01em}
 .sub{color:var(--mut);font-size:12px;margin-top:4px}
 .docno{text-align:right;flex:none}
 .docno small{display:block;color:var(--mut);font-size:10.5px;margin-bottom:5px}
-.docno .v{font-weight:600;font-size:17px;letter-spacing:.02em;background:var(--yel);padding:5px 12px;border-radius:8px;display:inline-block}
+.docno .v{font-weight:500;font-size:17px;letter-spacing:.02em;background:var(--yel);padding:5px 12px;border-radius:8px;display:inline-block}
 .st{margin-top:7px}
-.pst{display:inline-block;font-size:10.5px;font-weight:600;padding:2px 10px;border-radius:99px;border:1px solid var(--line)}
-.pst.s-PENDING{background:#fff4cc;border-color:#f2d16b;color:#7a5600}.pst.s-ISSUED{background:#dff3ec;border-color:#a9dcc9;color:#0d7a5f}.pst.s-CANCELLED{color:var(--mut)}
+.pst{display:inline-block;font-size:10.5px;font-weight:500;padding:2px 10px;border-radius:99px;border:1px solid var(--line)}
+.pst.s-PENDING{background:#ffe5cf;border-color:#ffcfa5;color:#8a4712}.pst.s-ISSUED{background:#e7f6ee;border-color:#b7e2c9;color:#1c9a57}.pst.s-CANCELLED{color:var(--mut)}
 .meta{display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:18px 0}
 .meta.c3{grid-template-columns:repeat(3,1fr)}.meta.c2{grid-template-columns:repeat(2,1fr)}.meta.c1{grid-template-columns:1fr}
 .meta>div{background:#fff;padding:8px 14px 9px;min-height:20px}
 .meta>div.w{grid-column:1/-1}
-.lbl{display:block;font-size:10px;font-weight:600;color:var(--mut);letter-spacing:.02em;margin-bottom:1px}
-.val{font-weight:600;font-size:13px}
+.lbl{display:block;font-size:10px;font-weight:500;color:var(--mut);letter-spacing:.02em;margin-bottom:1px}
+.val{font-weight:500;font-size:13px}
 .sumrow{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
-.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid #b9c2c9;border-radius:99px;padding:3px 4px 3px 12px;font-weight:500;font-size:12px;background:#fff}
-.pill b{background:var(--ink);color:#fff;border-radius:99px;padding:0 9px;font-size:11px;font-weight:600;line-height:19px}
+.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid #cdc6be;border-radius:99px;padding:3px 4px 3px 12px;font-weight:500;font-size:12px;background:#fff}
+.pill b{background:var(--ink);color:#fff;border-radius:99px;padding:0 9px;font-size:11px;font-weight:500;line-height:19px}
 table{width:100%;border-collapse:separate;border-spacing:0}
 thead{display:table-header-group}
-th{font-size:10.5px;font-weight:600;color:#fff;background:var(--ink);text-align:left;padding:6px 10px;letter-spacing:.03em;white-space:nowrap}
+th{font-size:10.5px;font-weight:500;color:#fff;background:var(--ink);text-align:left;padding:6px 10px;letter-spacing:.03em;white-space:nowrap}
 th:first-child{border-radius:6px 0 0 6px}th:last-child{border-radius:0 6px 6px 0}
 td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
 tr{break-inside:avoid}
 td.n,th.n{width:38px;font-size:10.5px}td.n{color:var(--mut)}
 .r{text-align:right}
-td.q{font-weight:600;font-size:14px}
+td.q{font-weight:500;font-size:14px}
 .imei{font-weight:500;font-size:13px;letter-spacing:.05em;white-space:nowrap}
 td.wr{border-bottom:1px solid var(--line)}
-tr.grp td{background:var(--soft);color:var(--ink);font-weight:700;font-size:11.5px;padding:6px 10px;border-bottom:0}
+tr.grp td{background:var(--soft);color:var(--ink);font-weight:600;font-size:11.5px;padding:6px 10px;border-bottom:0}
 tr.grp td span{color:var(--mut);font-weight:500}
 .total{display:flex;justify-content:flex-end;align-items:baseline;gap:22px;margin-top:12px;color:var(--mut)}
 .total b{font-size:20px;color:var(--ink);font-family:"IBM Plex Mono",monospace;margin:0 3px}
 .sign{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:34px;break-inside:avoid}
 .sign>div{border:1px solid var(--line);border-radius:12px;padding:12px 16px 10px}
-.sign .ttl{font-size:11px;color:var(--ink);font-weight:700}
-.sign .ln{border-bottom:1px dashed #9aa5ae;height:40px;margin-bottom:6px}
+.sign .ttl{font-size:11px;color:var(--ink);font-weight:600}
+.sign .ln{border-bottom:1px dashed #a8a199;height:40px;margin-bottom:6px}
 .sign .nm{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--mut)}
 .slip{border:1px solid var(--line);border-left:5px solid var(--yel);border-radius:14px;padding:14px 18px 14px;break-inside:avoid;page-break-inside:avoid}
 .slip .hd{padding-bottom:10px}.slip .mark{width:38px;height:38px;border-radius:10px}.slip .mark svg{width:22px;height:22px}
 .slip h1{font-size:19px}.slip .docno .v{font-size:14px;padding:3px 10px}
 .slipbody{display:grid;grid-template-columns:1.15fr 1fr;gap:12px;margin-top:12px}
 .slipbody .meta{margin:0}
-.dev{background:#fffaeb;border:1px solid #f2d16b;border-radius:12px;padding:10px 14px}
+.dev{background:#fff6ee;border:1px solid #ffcfa5;border-radius:12px;padding:10px 14px}
 .dev b{display:block;font-size:16px;margin-bottom:6px}.dev b.imei{font-size:19px;margin:0}
 .slip .sign{margin-top:14px}.slip .sign .ln{height:30px}
-.cut{display:flex;align-items:center;gap:8px;color:#b6bec5;font-size:11px;margin:9px 0}
-.cut::before,.cut::after{content:"";flex:1;border-top:1px dashed #c9d0d6}
-.foot{margin-top:18px;color:#5d6a75;font-size:10px;display:flex;justify-content:space-between}
+.cut{display:flex;align-items:center;gap:8px;color:#bdb6ae;font-size:11px;margin:9px 0}
+.cut::before,.cut::after{content:"";flex:1;border-top:1px dashed #d6d0c9}
+.foot{margin-top:18px;color:#6f6a64;font-size:10px;display:flex;justify-content:space-between}
 .meta.c4{grid-template-columns:repeat(4,1fr)}
 /* โหมดกะทัดรัด (มากกว่า 20 เครื่อง): 2 คอลัมน์ ~60 เครื่องต่อหน้า */
 .cp .hd{padding-bottom:10px}.cp .mark{width:40px;height:40px;border-radius:11px}.cp .mark svg{width:23px;height:23px}.cp h1{font-size:21px}
 .cp .meta{margin:8px 0 4px}.cp .meta>div{padding:4px 11px 5px}.cp .val{font-size:12px}
 .grp2{margin-top:5px;break-inside:auto}
 .grp2 .gh{display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:#fff;border-radius:5px;padding:1px 10px;font-size:10.5px;line-height:1.55;break-after:avoid}
-.grp2 .gh span{background:var(--yel);color:var(--ink);font-weight:700;border-radius:99px;padding:0 8px;font-size:10.5px}
+.grp2 .gh span{background:var(--yel);color:var(--ink);font-weight:600;border-radius:99px;padding:0 8px;font-size:10.5px}
 .ig{display:grid;grid-template-columns:repeat(4,1fr);column-gap:10px;margin-top:2px}
 .ic{display:flex;align-items:center;gap:5px;padding:1.5px 2px;border-bottom:1px solid var(--line);font-size:10.5px;line-height:1.3;white-space:nowrap;break-inside:avoid}
 .ic .n{font:500 9px "IBM Plex Mono",monospace;color:var(--mut);min-width:15px}
 .ic .imei{font-size:10.8px;letter-spacing:.02em;font-weight:500}
-.ic i.box{display:inline-block;width:9px;height:9px;border:1.2px solid #59646e;border-radius:2px;flex:none}
+.ic i.box{display:inline-block;width:9px;height:9px;border:1.2px solid #5f5a54;border-radius:2px;flex:none}
 .cp .total{margin-top:5px}.cp .total b{font-size:17px}
 .cp .sign{margin-top:10px}.cp .sign>div{padding:8px 14px 7px}.cp .sign .ln{height:28px}
-.miss{margin-top:14px;border:1px solid #f2d16b;background:#fffaeb;border-radius:10px;padding:9px 14px;break-inside:avoid}
-.miss .mh{font-weight:700;font-size:12px}.miss .mh span{font-weight:500;color:var(--mut);margin-left:6px}
+.miss{margin-top:14px;border:1px solid #ffcfa5;background:#fff6ee;border-radius:10px;padding:9px 14px;break-inside:avoid}
+.miss .mh{font-weight:600;font-size:12px}.miss .mh span{font-weight:500;color:var(--mut);margin-left:6px}
 .miss .mi{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:4px;font-size:11px}
 .miss .mi span{font-family:"IBM Plex Mono",monospace}
-.miss.sold{border-color:#9dbbe0;background:#eef4fb}
+.miss.sold{border-color:#c9c3bc;background:#f3f1ee}
 .op{margin-top:14px;break-inside:auto}
 .op .gh{display:flex;align-items:baseline;gap:10px;padding:6px 2px;border-bottom:2px solid var(--ink);margin-bottom:4px;break-after:avoid}
 .op .gh b{font-size:14px}.op .gh .dp{color:var(--mut);font-size:11.5px}.op .gh span:last-child{margin-left:auto;font-size:11px;color:var(--mut)}`;
@@ -1655,8 +1655,8 @@ function writePrint(w, no, body) {
   const stamp = ((ORG ? ORG + ' · ' : '') + 'พิมพ์เมื่อ ' + new Date().toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })).replace(/["\\]/g, '');
   w.document.open();
   w.document.write(`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${safe}</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
-  <style>${PRINT_CSS}@page{@bottom-left{content:"${safe}  ·  ${stamp}";font:9.5px "IBM Plex Sans Thai",sans-serif;color:#4a5560}}</style></head><body>${body}
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap">
+  <style>${PRINT_CSS}@page{@bottom-left{content:"${safe}  ·  ${stamp}";font:9.5px "Prompt","Noto Sans Thai",sans-serif;color:#57524c}}</style></head><body>${body}
   <script>(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(()=>setTimeout(()=>print(),300));<\/script></body></html>`);
   w.document.close();
 }
@@ -2196,7 +2196,7 @@ document.addEventListener('submit', e => {
     if (id === 'signupForm') toast('สมัครเรียบร้อย ยินดีต้อนรับ');
   });
 });
-const setNet = () => { const n = $('#net'); n.textContent = navigator.onLine ? 'ออนไลน์' : 'ออฟไลน์'; n.className = 'badge ' + (navigator.onLine ? 'ok' : 'warn'); };
+const setNet = () => { const n = $('#net'); n.textContent = navigator.onLine ? 'ออนไลน์' : 'ออฟไลน์'; n.className = 'badge ' + (navigator.onLine ? 'ok' : 'err'); };
 addEventListener('online', setNet); addEventListener('offline', setNet);
 
 /* ---------- boot ---------- */
