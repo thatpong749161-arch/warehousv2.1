@@ -37,7 +37,7 @@ body{padding-bottom:calc(78px + env(safe-area-inset-bottom))}
 .iconbtn{background:none!important;border:0!important;color:#fff;padding:4px!important;box-shadow:none!important;line-height:0}
 .iconbtn svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round}
 main{max-width:720px;margin:0 auto;padding:18px 14px 8px}
-media (min-width:760px){main{padding-top:28px}}
+@media (min-width:760px){main{padding-top:28px}}
 
 /* ---------- ตัวอักษร ---------- */
 h2{font-size:16px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:9px;letter-spacing:.003em}
@@ -147,7 +147,7 @@ dialog.scan{padding:0;overflow:hidden;background:var(--ink);color:#fff;border-to
 dialog.scan video,#reader{width:100%;height:min(62vh,520px);display:block;object-fit:cover;background:#000}
 .vf{--c:var(--or);position:absolute;inset:14% 12%;pointer-events:none;overflow:hidden;background-size:30px 4px,4px 30px,30px 4px,4px 30px,30px 4px,4px 30px,30px 4px,4px 30px}
 .sweep{position:absolute;left:6px;right:6px;top:0;height:2px;background:var(--or);opacity:.9;box-shadow:0 0 12px var(--or);animation:sweep 2.2s ease-in-out infinite alternate}
-keyframes sweep{to{top:calc(100% - 2px)}}
+@keyframes sweep{to{top:calc(100% - 2px)}}
 .scanMsg{padding:14px 16px;min-height:56px;font-size:16px;font-weight:500}
 dialog.scan button{width:calc(100% - 32px);margin:0 16px 16px}
 
@@ -156,7 +156,7 @@ dialog.scan button{width:calc(100% - 32px);margin:0 16px 16px}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #toast.err{border-left-color:var(--red);background:#2d1513}
 
-media (prefers-reduced-motion:reduce){.sweep{animation:none;top:50%}*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){.sweep{animation:none;top:50%}*{transition:none!important}}
 
 /* ---------- รายการ / ตะกร้า ---------- */
 [id^=cart-]{margin-top:14px;border-top:1.5px dashed var(--line);padding-top:4px}
@@ -327,9 +327,9 @@ button.soldbtn.on{background:var(--ink);color:#fff}
 .tk-item em{font-style:normal;font-size:12.5px;color:var(--or);font-weight:600}
 .tk-item.k-urgent b{color:#ffb3a8}
 .tk-sep{color:var(--or);opacity:.7;margin:0 18px;font-size:10px}
-keyframes tick{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-keyframes tkpulse{50%{opacity:.25}}
-media (prefers-reduced-motion:reduce){.tk-track{animation:none}.tk-label::before{animation:none}}
+@keyframes tick{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@keyframes tkpulse{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.tk-track{animation:none}.tk-label::before{animation:none}}
 
 /* ---------- หน้าประกาศ / หัวหน้า ---------- */
 .news-hero{display:flex;justify-content:space-between;align-items:center;background:var(--ink);color:#fff;border-radius:20px;padding:18px 20px;margin-bottom:14px;position:relative;overflow:hidden}
@@ -415,7 +415,7 @@ body.public .iconbtn,body.public #ticker{display:none!important}
 .pub-tbl td.dt small{display:block;font-size:11px;color:var(--mut)}
 .pub-tbl .st{color:var(--grn);font-weight:600}
 .pub-tbl td:nth-child(2),.pub-tbl td:last-child{white-space:normal;word-break:normal;overflow-wrap:break-word;min-width:64px}
-media (max-width:600px){
+@media (max-width:600px){
   .pub-tbl{font-size:11.5px}
   .pub-tbl th,.pub-tbl td{padding:7px 4px;font-size:11.5px}
   .pub-tbl th:first-child,.pub-tbl td.n{display:none}
@@ -439,3 +439,61 @@ media (max-width:600px){
 .top .badge.err::before{background:var(--red);box-shadow:0 0 0 3px rgba(224,72,62,.2)}
 .stats div::after{display:none}
 .stats div{box-shadow:inset 0 -3px 0 rgba(255,157,77,.55)}
+
+/* =====================================================================
+   v4.1 โลโก้ KONGLOK / Lemon iT + เพิ่มสีเหลือง (ดำ · ขาว · ส้ม · เหลือง)
+   ===================================================================== */
+:root{--or:#ff9640;--or-d:#f0822a;--or-t:#fff3e8;--or-t2:#ffe3cc;
+  --yl:#ffc61a;--yl-t:#fff7d6;--yl-t2:#ffeeb0;--yl-ink:#7a5800;
+  --brand-line:linear-gradient(90deg,var(--yl),var(--or))}
+/* หัวแอป */
+.top{border-bottom:0}
+.top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--brand-line)}
+.top h1{gap:11px}
+.logo-mk{height:34px;width:auto;flex:none;display:block}
+.top .ttl{display:flex;flex-direction:column;line-height:1.15}
+.top .ttl small{color:#a8a29b;font-size:10.5px;font-weight:500;letter-spacing:.08em;text-transform:uppercase}
+.top .badge.warn,.top .badge#role.warn{background:var(--yl);color:var(--ink)}
+/* หัวข้อการ์ด: ขีดเหลือง→ส้ม */
+h2::before{background:linear-gradient(180deg,var(--yl),var(--or))}
+/* ตัวเลขสถิติเป็นเหลือง */
+.stats b{color:var(--yl)}
+.stats div{box-shadow:inset 0 -3px 0 rgba(255,198,26,.6)}
+/* ตัวเลขแจ้งเตือน */
+#nav button[data-n]:not([data-n=""])::after{background:var(--yl)}
+.seg button i{background:var(--yl)}
+.cta .sum b{color:var(--yl)}
+/* สถานะรอ/เหลือน้อย = เหลือง */
+.badge.warn{background:var(--yl-t2);color:var(--yl-ink)}
+.stk-tag.low{background:var(--yl-t2);color:var(--yl-ink)}
+.stk-split .warn{background:var(--yl-t2);color:var(--yl-ink)}
+.doc.s-PENDING{border-left-color:var(--yl)}
+/* ไฮไลต์ที่เลือก */
+.act-tr.picked,.mrow.picked{background:var(--yl-t2)!important}
+::selection{background:var(--yl-t2)}
+/* แถบประกาศ / toast */
+.tk-label{background:var(--yl)}
+.tk-label::after{background:linear-gradient(90deg,var(--yl),transparent)}
+#ticker{border-bottom:0;box-shadow:inset 0 -2px 0 var(--or)}
+.tk-item em,.tk-sep{color:var(--yl)}
+#toast{border-left-color:var(--yl)}
+dialog{background-image:linear-gradient(90deg,var(--yl),var(--or));background-size:100% 5px;background-repeat:no-repeat;box-shadow:var(--sh2)}
+/* หน้าเข้าสู่ระบบ */
+.login-brand{text-align:center;margin:22px 0 16px}
+.login-brand img{height:96px;width:auto;display:inline-block}
+.login-brand p{margin:6px 0 0;font-size:14px;font-weight:500;color:var(--mut);letter-spacing:.02em}
+.login-foot{display:flex;align-items:center;justify-content:center;gap:16px;margin:22px 0 4px;opacity:.9}
+.login-foot i{width:1px;height:26px;background:var(--line)}
+.login-foot img{width:auto;display:block}
+/* หน้าลิงก์แชร์ */
+.hero-mk{height:44px;width:auto;flex:none;margin-right:14px;position:relative;z-index:1}
+.news-hero::after{background:radial-gradient(circle,rgba(255,198,26,.35),transparent 70%)}
+.news-hero small{color:var(--yl)}
+.pub-ref{background:var(--yl)!important}
+.top .ttl{white-space:nowrap}
+@media (max-width:480px){
+  .top{padding-left:12px;padding-right:10px}
+  #net.badge{font-size:0;padding:0;width:20px;height:20px;justify-content:center;background:transparent}
+  #net.badge::before{margin:0}
+  .top .ttl small{font-size:9.5px;letter-spacing:.06em}
+}

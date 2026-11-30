@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '4.0.1';
+const APP_VER = '4.1.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -512,7 +512,8 @@ function renderRet() {
 /* ---------- views ---------- */
 function viewLogin() {
   const canSignup = ALLOW_SIGNUP && state.signupOpen, su = canSignup && state.authTab === 'signup';
-  return `<section class="card" style="margin-top:20px">
+  return `<div class="login-brand"><img src="konglok.png" alt="KONGLOK Warehouse &amp; Service" width="182" height="100"><p>ระบบเบิก / คืนเครื่อง</p></div>
+  <section class="card">
     ${canSignup ? `<div class="seg"><button data-act="authTab" data-t="login" class="${su ? '' : 'on'}">เข้าสู่ระบบ</button><button data-act="authTab" data-t="signup" class="${su ? 'on' : ''}">สมัครใช้งาน</button></div>` : '<h2>เข้าสู่ระบบ</h2>'}
     ${su ? `<form id="signupForm">
       <label>ID ผู้ใช้ * <small style="display:inline">(อังกฤษ/ตัวเลข 3–30 ตัว ใช้ตอนเข้าระบบ)</small><input name="uid" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
@@ -529,7 +530,8 @@ function viewLogin() {
       <button class="primary big" style="margin-top:4px">เข้าสู่ระบบ</button>
     </form>
     ${canSignup ? '<small style="margin-top:12px">ยังไม่มีบัญชี? กด “สมัครใช้งาน” ด้านบน</small>' : '<small style="margin-top:12px">ขอบัญชีได้จากผู้จ่ายเบิก</small>'}`}</section>
-    <p class="muted center" style="font-size:12.5px">เวอร์ชัน ${APP_VER}</p>`;
+    <div class="login-foot"><img src="konglok-mark.png" alt="KONGLOK" height="28"><i></i><img src="lemonit.png" alt="Lemon iT" height="34"></div>
+    <p class="muted center" style="font-size:12px;margin:6px 0 0">เวอร์ชัน ${APP_VER}</p>`;
 }
 const authErr = e => {
   const m = e?.message || String(e);
@@ -1215,7 +1217,7 @@ function renderPublic() {
   const p = state.pub;
   $('#app').innerHTML = !p ? '<p class="muted center" style="margin-top:40px">กำลังโหลด...</p>'
     : !p.ok ? `<div class="empty" style="margin-top:24px"><i>🔒</i><b>ลิงก์นี้ปิดใช้งานแล้ว หรือไม่ถูกต้อง</b><span>${p.err ? esc(p.err) : 'ขอลิงก์ใหม่จากผู้ดูแล'}</span></div>`
-    : `<div class="news-hero"><div><small>${ORG ? esc(ORG) + ' · ' : ''}ดูอย่างเดียว</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
+    : `<div class="news-hero"><img class="hero-mk" src="konglok-mark.png" alt="KONGLOK"><div style="flex:1;position:relative;z-index:1"><small>${ORG ? esc(ORG) + ' · ' : ''}ดูอย่างเดียว</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
       <div class="stats" id="actCount">${actStatsHtml()}</div>
       <section class="card"><h2>แยกตามรุ่น</h2><div id="actSum">${actSummaryHtml()}</div></section>
       <section class="card" style="padding:14px 12px"><h2>รายการ IMEI</h2>
@@ -1558,21 +1560,27 @@ function metaGrid(cells, cols = 3) {
   if (used) pad(cols - used);
   return `<div class="meta c${cols}">${html}</div>`;
 }
-const sheetHead = ({ title, en, no, sub, status }) => `<header class="hd"><div class="brand"><div class="mark">${PRINT_MARK}</div><div>
+// โลโก้ในใบพิมพ์: ฝังเป็นข้อมูลรูป (data URL) — หน้าต่างพิมพ์ไม่ต้องโหลดรูปเอง
+let LOGO_DATA = '';
+const loadLogoData = () => fetch('konglok.png').then(r => r.ok ? r.blob() : Promise.reject()).then(b => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); })).then(d => { LOGO_DATA = d; }).catch(() => {});
+loadLogoData();
+const LOGO_URL = () => LOGO_DATA || new URL('konglok.png', location.href).href;
+const sheetHead = ({ title, en, no, sub, status }) => `<header class="hd"><div class="brand"><img class="plogo" src="${LOGO_URL()}" alt="KONGLOK"><div class="bsep"></div><div>
   <div class="kicker">${en}${ORG ? ' · ' + esc(ORG) : ''}</div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>
   <div class="docno"><small>เลขที่เอกสาร</small><div class="v">${esc(no)}</div>${status || ''}</div></header>`;
 const signBox = (a, b) => `<div class="sign">${[a, b].map(t => `<div><div class="ttl">${t}</div><div class="ln"></div>
   <div class="nm"><span>( ........................................ )</span><span>วันที่ ____ / ____ / ______</span></div></div>`).join('')}</div>`;
-const PRINT_CSS = `page{size:A4;margin:13mm 13mm 15mm;bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9.5px "Prompt","Noto Sans Thai",sans-serif;color:#57524c}}
+const PRINT_CSS = `@page{size:A4;margin:13mm 13mm 15mm;@bottom-right{content:"หน้า " counter(page) " / " counter(pages);font:9.5px "Prompt","Noto Sans Thai",sans-serif;color:#57524c}}
 *{box-sizing:border-box}
-:root{--ink:#141414;--mut:#4a4540;--line:#e2ddd7;--soft:#f1ede8;--yel:#ff9d4d}
+:root{--ink:#141414;--mut:#4a4540;--line:#e2ddd7;--soft:#f1ede8;--yel:#ffc61a;--or:#ff9640}
 body{font:12.5px/1.6 "Prompt","Noto Sans Thai","Sukhumvit Set","Leelawadee UI",system-ui,sans-serif;color:var(--ink);margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .mono,.imei,.docno .v,.kicker,td.n,.pill b,.q{font-family:"JetBrains Mono","IBM Plex Mono",ui-monospace,Menlo,monospace}
 .hd{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:16px;border-bottom:1px solid var(--line);position:relative}
-.hd::after{content:"";position:absolute;left:0;bottom:-1px;width:64px;height:3px;background:var(--yel);border-radius:2px}
+.hd::after{content:"";position:absolute;left:0;bottom:-1px;width:84px;height:3px;background:linear-gradient(90deg,var(--yel),var(--or));border-radius:2px}
 .brand{display:flex;gap:14px;align-items:center}
 .mark{width:48px;height:48px;border-radius:13px;background:var(--ink);display:grid;place-items:center;flex:none}
 .mark svg{width:28px;height:28px}
+.plogo{height:52px;width:auto;flex:none}.bsep{width:1px;align-self:stretch;background:var(--line);margin:2px 2px}
 .kicker{font-weight:500;font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mut);margin-bottom:5px}
 h1{font-size:25px;line-height:1.1;margin:0;font-weight:600;letter-spacing:-.01em}
 .sub{color:var(--mut);font-size:12px;margin-top:4px}
@@ -1657,7 +1665,7 @@ function writePrint(w, no, body) {
   w.document.write(`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${safe}</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap">
   <style>${PRINT_CSS}@page{@bottom-left{content:"${safe}  ·  ${stamp}";font:9.5px "Prompt","Noto Sans Thai",sans-serif;color:#57524c}}</style></head><body>${body}
-  <script>(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(()=>setTimeout(()=>print(),300));<\/script></body></html>`);
+  <script>Promise.all([document.fonts&&document.fonts.ready||0,...[...document.images].map(i=>i.complete?0:new Promise(r=>{i.onload=i.onerror=r}))]).then(()=>setTimeout(()=>print(),300));<\/script></body></html>`);
   w.document.close();
 }
 // พิมพ์รายการค้างคืน: p = คนเดียว · ไม่ใส่ = ทุกคน (ตามที่ค้นหาอยู่)
