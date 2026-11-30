@@ -5,7 +5,7 @@ const path = require('path');
 const env = process.env;
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
-const WEB = ['index.html', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'konglok.png', 'konglok-mark.png', 'konglok-w.png', 'lemonit.png'];
+const WEB = ['index.html', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'lemonit.png', 'lemonit-h.png', 'lemonit-icon.png'];
 const has = (dir, f) => fs.existsSync(path.join(dir, f));
 
 // ---- ตรวจว่ามีโฟลเดอร์ public/ ที่มีไฟล์เว็บครบ ----

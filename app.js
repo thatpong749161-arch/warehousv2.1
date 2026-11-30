@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '4.2.0';
+const APP_VER = '4.3.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -536,7 +536,7 @@ function renderRet() {
 /* ---------- views ---------- */
 function viewLogin() {
   const canSignup = ALLOW_SIGNUP && state.signupOpen, su = canSignup && state.authTab === 'signup';
-  return `<div class="login-brand"><img src="konglok.png" alt="KONGLOK Warehouse &amp; Service" width="182" height="100"><p>ระบบเบิก / คืนเครื่อง</p></div>
+  return `<div class="login-brand"><img src="lemonit.png" alt="Lemon iT" width="141" height="120"><p>ระบบเบิก / คืนเครื่อง</p></div>
   <section class="card">
     ${canSignup ? `<div class="seg"><button data-act="authTab" data-t="login" class="${su ? '' : 'on'}">เข้าสู่ระบบ</button><button data-act="authTab" data-t="signup" class="${su ? 'on' : ''}">สมัครใช้งาน</button></div>` : '<h2>เข้าสู่ระบบ</h2>'}
     ${su ? `<form id="signupForm">
@@ -554,7 +554,6 @@ function viewLogin() {
       <button class="primary big" style="margin-top:4px">เข้าสู่ระบบ</button>
     </form>
     ${canSignup ? '<small style="margin-top:12px">ยังไม่มีบัญชี? กด “สมัครใช้งาน” ด้านบน</small>' : '<small style="margin-top:12px">ขอบัญชีได้จากผู้จ่ายเบิก</small>'}`}</section>
-    <div class="login-foot"><img src="konglok-mark.png" alt="KONGLOK" height="28"><i></i><img src="lemonit.png" alt="Lemon iT" height="34"></div>
     <p class="muted center" style="font-size:12px;margin:6px 0 0">เวอร์ชัน ${APP_VER}</p>`;
 }
 const authErr = e => {
@@ -1241,7 +1240,7 @@ function renderPublic() {
   const p = state.pub;
   $('#app').innerHTML = !p ? '<p class="muted center" style="margin-top:40px">กำลังโหลด...</p>'
     : !p.ok ? `<div class="empty" style="margin-top:24px"><i>🔒</i><b>ลิงก์นี้ปิดใช้งานแล้ว หรือไม่ถูกต้อง</b><span>${p.err ? esc(p.err) : 'ขอลิงก์ใหม่จากผู้ดูแล'}</span></div>`
-    : `<div class="news-hero"><img class="hero-mk" src="konglok-mark.png" alt="KONGLOK"><div style="flex:1;position:relative;z-index:1"><small>${ORG ? esc(ORG) + ' · ' : ''}ดูอย่างเดียว</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
+    : `<div class="news-hero"><img class="hero-mk" src="lemonit-icon.png" alt="Lemon iT"><div style="flex:1;position:relative;z-index:1"><small>${ORG ? esc(ORG) + ' · ' : ''}ดูอย่างเดียว</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
       <div class="stats" id="actCount">${actStatsHtml()}</div>
       <section class="card"><h2>แยกตามรุ่น</h2><div id="actSum">${actSummaryHtml()}</div></section>
       <section class="card" style="padding:14px 12px"><h2>รายการ IMEI</h2>
@@ -1607,10 +1606,10 @@ function metaGrid(cells, cols = 3) {
 }
 // โลโก้ในใบพิมพ์: ฝังเป็นข้อมูลรูป (data URL) — หน้าต่างพิมพ์ไม่ต้องโหลดรูปเอง
 let LOGO_DATA = '';
-const loadLogoData = () => fetch('konglok.png').then(r => r.ok ? r.blob() : Promise.reject()).then(b => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); })).then(d => { LOGO_DATA = d; }).catch(() => {});
+const loadLogoData = () => fetch('lemonit-h.png').then(r => r.ok ? r.blob() : Promise.reject()).then(b => new Promise(res => { const f = new FileReader(); f.onload = () => res(f.result); f.readAsDataURL(b); })).then(d => { LOGO_DATA = d; }).catch(() => {});
 loadLogoData();
-const LOGO_URL = () => LOGO_DATA || new URL('konglok.png', location.href).href;
-const sheetHead = ({ title, en, no, sub, status }) => `<header class="hd"><div class="brand"><img class="plogo" src="${LOGO_URL()}" alt="KONGLOK"><div class="bsep"></div><div>
+const LOGO_URL = () => LOGO_DATA || new URL('lemonit-h.png', location.href).href;
+const sheetHead = ({ title, en, no, sub, status }) => `<header class="hd"><div class="brand"><img class="plogo" src="${LOGO_URL()}" alt="Lemon iT"><div class="bsep"></div><div>
   <div class="kicker">${en}${ORG ? ' · ' + esc(ORG) : ''}</div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div></div>
   <div class="docno"><small>เลขที่เอกสาร</small><div class="v">${esc(no)}</div>${status || ''}</div></header>`;
 const signBox = (a, b) => `<div class="sign">${[a, b].map(t => `<div><div class="ttl">${t}</div><div class="ln"></div>
@@ -1625,7 +1624,7 @@ body{font:12.5px/1.6 "Prompt","Noto Sans Thai","Sukhumvit Set","Leelawadee UI",s
 .brand{display:flex;gap:14px;align-items:center}
 .mark{width:48px;height:48px;border-radius:13px;background:var(--ink);display:grid;place-items:center;flex:none}
 .mark svg{width:28px;height:28px}
-.plogo{height:52px;width:auto;flex:none}.bsep{width:1px;align-self:stretch;background:var(--line);margin:2px 2px}
+.plogo{height:44px;width:auto;flex:none}.bsep{width:1px;align-self:stretch;background:var(--line);margin:2px 2px}
 .kicker{font-weight:500;font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mut);margin-bottom:5px}
 h1{font-size:25px;line-height:1.1;margin:0;font-weight:600;letter-spacing:-.01em}
 .sub{color:var(--mut);font-size:12px;margin-top:4px}
