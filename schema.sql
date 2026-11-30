@@ -351,6 +351,35 @@ begin
   return v_id;
 end $$;
 
+-- v4.2 รูปในประกาศ — เก็บเป็นรูปย่อ (data URL, JPEG/PNG/WebP) ไม่เกิน ~1.5MB ต่อรูป · ลบประกาศแล้วรูปหายตาม
+create table if not exists public.ann_images (
+  id         bigint generated always as identity primary key,
+  ann_id     bigint not null references public.announcements(id) on delete cascade,
+  pos        int not null default 0,
+  data       text not null check (data ~ '^data:image/(jpeg|png|webp);base64,' and length(data) <= 1500000),
+  created_at timestamptz not null default now()
+);
+create index if not exists ann_images_ann_idx on public.ann_images(ann_id, pos, id);
+create or replace function public.ann_img_add(p_ann bigint, p_data text)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint; v_n int;
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not exists (select 1 from announcements where id = p_ann) then raise exception 'ไม่พบประกาศนี้'; end if;
+  select count(*) into v_n from ann_images where ann_id = p_ann;
+  if v_n >= 6 then raise exception 'ใส่รูปได้สูงสุด 6 รูปต่อประกาศ'; end if;
+  if coalesce(p_data, '') !~ '^data:image/(jpeg|png|webp);base64,' then raise exception 'ไฟล์รูปไม่ถูกต้อง'; end if;
+  if length(p_data) > 1500000 then raise exception 'รูปใหญ่เกินไป'; end if;
+  insert into ann_images(ann_id, pos, data) values (p_ann, v_n, p_data) returning id into v_id;
+  return v_id;
+end $$;
+create or replace function public.ann_img_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  delete from ann_images where id = p_id;
+end $$;
+
 create or replace function public.ann_delete(p_id bigint)
 returns void language plpgsql security definer set search_path = public as $$
 begin
@@ -1109,6 +1138,13 @@ create policy "read models" on public.models for select to authenticated using (
 -- ผู้เบิกเห็นเฉพาะประกาศที่เปิดอยู่และยังไม่หมดเวลา · ผู้จ่ายเบิกเห็นทั้งหมด (รวมที่ซ่อนไว้)
 create policy "read announcements" on public.announcements for select to authenticated
   using (is_issuer() or (active and (show_until is null or show_until >= (now() at time zone 'Asia/Bangkok')::date)));
+-- รูปในประกาศ: เห็นได้เมื่อเห็นประกาศนั้น (ใช้นโยบายของ announcements ผ่าน exists)
+alter table public.ann_images enable row level security;
+drop policy if exists "read ann_images" on public.ann_images;
+create policy "read ann_images" on public.ann_images for select to authenticated
+  using (exists (select 1 from announcements a where a.id = ann_images.ann_id));
+revoke all on public.ann_images from anon, authenticated;
+grant select on public.ann_images to authenticated;
 create policy "read stock_moves" on public.stock_moves for select to authenticated using (is_issuer());
 create policy "read devices" on public.devices for select to authenticated using (is_issuer());
 create policy "read activations" on public.activations for select to authenticated
@@ -1211,6 +1247,10 @@ revoke all on function public.ann_save(bigint,text,text,text,date,date,boolean,b
 revoke all on function public.ann_delete(bigint)                                             from public, anon;
 grant execute on function public.ann_save(bigint,text,text,text,date,date,boolean,boolean,text) to authenticated;
 grant execute on function public.ann_delete(bigint)                                             to authenticated;
+revoke all on function public.ann_img_add(bigint,text) from public, anon;
+revoke all on function public.ann_img_delete(bigint)    from public, anon;
+grant execute on function public.ann_img_add(bigint,text) to authenticated;
+grant execute on function public.ann_img_delete(bigint)    to authenticated;
 grant execute on function public.model_save(bigint,text,boolean,int,text)      to authenticated;
 grant execute on function public.stock_adjust(bigint,text,int,text,text)       to authenticated;
 grant execute on function public.req_create(text,text,text,text,text,jsonb)    to authenticated;

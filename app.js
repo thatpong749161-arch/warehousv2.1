@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '4.1.2';
+const APP_VER = '4.2.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -32,7 +32,7 @@ const sb = configured ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPAB
 
 const state = {
   view: '', session: null, role: 'requester', me: { name: '', dept: '', username: '' }, authTab: 'login', signupOpen: true, operator: '', busy: false, loadErr: '',
-  models: [], modelMap: new Map(), reqs: [], reqLimit: 200, anns: [], annEdit: null,
+  models: [], modelMap: new Map(), reqs: [], reqLimit: 200, anns: [], annEdit: null, annImgs: new Map(), annDraft: null,
   acts: [], actQ: '', actM: '', actAccess: 'all', actShare: null, actAt: '', pub: null, actSel: null, actShares: null, imeiSel: new Set(), devDel: null, act: { imei: '', model_id: null, model: '', color: '', note: '', info: '', auto: false },
   avail: new Map(), devMap: new Map(), tpl: {}, tplNew: [], imp: null, impMode: 'new', impCreate: true, rcv: { model_id: null, mode: 'new', items: [], note: '' }, rcvQ: '', imeiQ: '',
   open: [], openMap: new Map(), docs: [], docsLimit: 300,
@@ -295,6 +295,30 @@ const regOf = id => state.avail.get(id)?.registered ?? 0;
 const unregOf = id => Math.max(0, (state.modelMap.get(id)?.stock || 0) - regOf(id));
 async function loadActs() {
   state.acts = await fetchAll((a, b) => sb.from('activations').select('*').order('activated_at', { ascending: false }).order('id', { ascending: false }).range(a, b));
+}
+// รูปในประกาศ (โหลดเฉพาะตอนเปิดหน้าประกาศ)
+async function loadAnnImgs() {
+  const { data, error } = await sb.from('ann_images').select('id, ann_id, pos, data').order('ann_id').order('pos').order('id');
+  if (error) return;
+  const m = new Map(); data.forEach(r => { if (!m.has(r.ann_id)) m.set(r.ann_id, []); m.get(r.ann_id).push(r); });
+  state.annImgs = m;
+}
+// ย่อรูปในเครื่องก่อนอัป: ด้านยาวสุด 1280px · JPEG 80% (PNG โปร่งใสก็แปลงเป็นพื้นขาว)
+function shrinkImage(file, max = 1280, q = 0.8) {
+  return new Promise((res, rej) => {
+    if (!/^image\//.test(file.type)) return rej(new Error('ไฟล์นี้ไม่ใช่รูป'));
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      let d = c.toDataURL('image/jpeg', q); if (d.length > 1400000) d = c.toDataURL('image/jpeg', 0.6);
+      res(d);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('เปิดรูปไม่ได้ (รองรับ JPG / PNG / WebP)')); };
+    img.src = url;
+  });
 }
 async function loadAnns() {
   const { data, error } = await sb.from('announcements').select('*').order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(100);
@@ -1329,6 +1353,16 @@ function renderTicker() {
   el.innerHTML = `<div class="tk-label">ประกาศ</div><div class="tk-win"><div class="tk-track" style="--dur:${Math.max(14, Math.round(len * 0.32))}s">${items}<span class="tk-sep">◆</span>${items}<span class="tk-sep">◆</span></div></div>`;
   el.hidden = false;
 }
+function annImgsHtml(id) {
+  const im = state.annImgs.get(id) || []; if (!im.length) return '';
+  return `<div class="ann-imgs n${Math.min(im.length, 3)}">${im.map((r, i) => `<button class="ann-img" data-act="annImgView" data-a="${id}" data-i="${i}" aria-label="ดูรูปที่ ${i + 1}"><img src="${r.data}" alt="" loading="lazy">${i === 2 && im.length > 3 ? `<span>+${im.length - 3}</span>` : ''}</button>`).slice(0, 3).join('')}</div>`;
+}
+function annImgDlg(id, i) {
+  const im = state.annImgs.get(+id) || []; if (!im[i]) return;
+  showDialog(`<div class="imgv"><img src="${im[i].data}" alt="รูปที่ ${+i + 1}"></div>
+    ${im.length > 1 ? `<div class="row" style="margin:10px 0 0;align-items:center"><button data-act="annImgView" data-a="${id}" data-i="${(+i - 1 + im.length) % im.length}">‹ ก่อนหน้า</button><span class="center muted" style="flex:0 0 auto;padding:0 8px">${+i + 1} / ${im.length}</span><button data-act="annImgView" data-a="${id}" data-i="${(+i + 1) % im.length}">ถัดไป ›</button></div>` : ''}
+    <button class="big" data-act="closeDlg">ปิด</button>`);
+}
 function annCardHtml(a) {
   const [ic, kt] = ANN_K[a.kind] || ANN_K.info, vis = annVisible(a);
   const body = esc(a.body).replace(/\n/g, '<br>');
@@ -1337,9 +1371,17 @@ function annCardHtml(a) {
     <h3>${esc(a.title)}</h3>
     ${a.eta ? `<div class="ann-eta"><b>${etaText(a.eta)}</b><span>คาดว่าเข้า ${dateTH(a.eta)}</span></div>` : ''}
     ${body ? `<p>${body}</p>` : ''}
+    ${annImgsHtml(a.id)}
     <footer>${esc(a.by_name || '')}${a.by_name ? ' · ' : ''}${fmt(a.updated_at)}${a.show_until ? ` · แสดงถึง ${dateTH(a.show_until)}` : ''}</footer>
     ${isIssuer() ? `<div class="row" style="margin:10px 0 0"><button data-act="annEdit" data-id="${a.id}">✎ แก้ไข</button><button data-act="annToggle" data-id="${a.id}">${a.active ? '🙈 ซ่อน' : '👁 แสดง'}</button><button class="danger" data-act="annDel" data-id="${a.id}">ลบ</button></div>` : ''}
   </article>`;
+}
+// รูปที่กำลังแก้: keep = รูปเดิมที่ยังเก็บไว้ · add = รูปใหม่ (data URL) · del = id รูปเดิมที่จะลบ
+const annDraftInit = a => { state.annDraft = { keep: (a ? state.annImgs.get(a.id) || [] : []).map(r => ({ id: r.id, data: r.data })), add: [], del: [] }; };
+function annImgEdHtml() {
+  const d = state.annDraft || { keep: [], add: [] }, all = [...d.keep.map(r => ({ src: r.data, k: 'k' + r.id })), ...d.add.map((src, i) => ({ src, k: 'n' + i }))];
+  return `<div class="ann-thumbs">${all.map(x => `<div class="ann-th"><img src="${x.src}" alt=""><button class="ghost" data-act="annImgRm" data-k="${x.k}" aria-label="เอารูปออก">✕</button></div>`).join('')}
+    ${all.length < 6 ? `<label class="ann-th add" aria-label="เพิ่มรูป"><input type="file" id="anFiles" accept="image/*" multiple hidden><span>📷<br>เพิ่มรูป</span></label>` : ''}</div>`;
 }
 function annFormHtml() {
   const e = state.annEdit, a = e && e !== 'new' ? state.anns.find(x => x.id === e) : null;
@@ -1349,11 +1391,14 @@ function annFormHtml() {
     <label>หัวข้อ * <small style="display:inline">(แสดงในแถบตัวหนังสือวิ่ง)</small><input id="anTitle" value="${esc(a?.title || '')}" placeholder="เช่น iPhone 17 Pro Max เข้า 20 เครื่อง"></label>
     <label>รายละเอียด<textarea id="anBody" rows="4" style="font-family:var(--f);font-size:15px" placeholder="รุ่น / สี / ความจุ / จำนวน / วิธีขอเบิก ...">${esc(a?.body || '')}</textarea></label>
     <div class="row" style="margin:0"><label style="margin:0">วันที่คาดว่าเข้า<input id="anEta" type="date" value="${a?.eta || ''}"></label><label style="margin:0">แสดงถึงวันที่<input id="anUntil" type="date" value="${a?.show_until || ''}"></label></div>
+    <label style="margin-top:10px">รูปภาพ <small style="display:inline">(สูงสุด 6 รูป · ระบบย่อรูปให้อัตโนมัติ)</small></label>
+    <div id="annImgEd">${annImgEdHtml()}</div>
     <label class="chk" style="margin-top:10px"><input type="checkbox" id="anPin" ${a?.pinned ? 'checked' : ''}> 📌 ปักหมุดไว้บนสุด</label>
     <div class="row" style="margin:12px 0 0"><button data-act="annCancel">ยกเลิก</button><button class="primary" data-act="annSave">${a ? 'บันทึก' : 'ประกาศ'}</button></div></section>`;
 }
 function viewNews() {
   markAnnSeen();
+  if (!state.annImgsAt || Date.now() - state.annImgsAt > 60000) { state.annImgsAt = Date.now(); loadAnnImgs().then(() => { if (state.view === 'news' && !state.annEdit) render(); }); }
   const list = isIssuer() ? state.anns : annShown();
   return errBanner() + `<div class="news-hero"><div><small>ประกาศ</small><b>เครื่องเข้าใหม่ &amp; ข่าวสาร</b></div><span>${annShown().length}</span></div>
     ${isIssuer() ? annFormHtml() : ''}
@@ -1972,16 +2017,23 @@ const actions = {
     guarded(async () => { await rpc('stock_remove', { p_imeis: [d.imei], p_note: why, p_by: opName() }); await refresh(); renderStockList(); imeiDlg(d.id); toast(`ตัด ${d.imei} ออกแล้ว`); });
   },
   authTab: d => { state.authTab = d.t; render(); },
-  annNew: () => { state.annEdit = 'new'; state.annKind = 'new'; render(); setTimeout(() => $('#anTitle')?.focus(), 50); },
-  annEdit: d => { state.annEdit = +d.id; state.annKind = state.anns.find(a => a.id === +d.id)?.kind; render(); },
-  annCancel: () => { state.annEdit = null; render(); },
+  annImgView: d => annImgDlg(d.a, +d.i),
+  annImgRm: d => { const r = state.annDraft; if (!r) return;
+    if (d.k[0] === 'k') { const id = +d.k.slice(1); r.keep = r.keep.filter(x => x.id !== id); r.del.push(id); } else r.add.splice(+d.k.slice(1), 1);
+    $('#annImgEd').innerHTML = annImgEdHtml(); },
+  annNew: () => { state.annEdit = 'new'; state.annKind = 'new'; annDraftInit(null); render(); setTimeout(() => $('#anTitle')?.focus(), 50); },
+  annEdit: d => { state.annEdit = +d.id; state.annKind = state.anns.find(a => a.id === +d.id)?.kind; annDraftInit(state.anns.find(a => a.id === +d.id)); render(); },
+  annCancel: () => { state.annEdit = null; state.annDraft = null; render(); },
   annKind: d => { state.annKind = d.k; document.querySelectorAll('.ann-form .seg button').forEach(b => b.classList.toggle('on', b.dataset.k === d.k)); },
   annSave: () => guarded(async () => {
     const e = state.annEdit, a = e && e !== 'new' ? state.anns.find(x => x.id === e) : null;
     const title = $('#anTitle').value.trim(); if (!title) return toast('กรุณาใส่หัวข้อประกาศ', true);
-    await rpc('ann_save', { p_id: a ? a.id : null, p_title: title, p_body: $('#anBody').value, p_kind: state.annKind || 'new',
+    const id = await rpc('ann_save', { p_id: a ? a.id : null, p_title: title, p_body: $('#anBody').value, p_kind: state.annKind || 'new',
       p_eta: $('#anEta').value || null, p_show_until: $('#anUntil').value || null, p_pinned: $('#anPin').checked, p_active: a ? a.active : true, p_by: opName() });
-    state.annEdit = null; await loadAnns(); render(); toast(a ? 'บันทึกประกาศแล้ว' : 'ประกาศแล้ว');
+    const dr = state.annDraft || { add: [], del: [] };
+    for (const iid of dr.del) await rpc('ann_img_delete', { p_id: iid });
+    for (let i = 0; i < dr.add.length; i++) { toast(`กำลังอัปโหลดรูป ${i + 1}/${dr.add.length}...`); await rpc('ann_img_add', { p_ann: id || a.id, p_data: dr.add[i] }); }
+    state.annEdit = null; state.annDraft = null; await loadAnns(); await loadAnnImgs(); render(); toast(a ? 'บันทึกประกาศแล้ว' : 'ประกาศแล้ว');
   }),
   annToggle: d => guarded(async () => {
     const a = state.anns.find(x => x.id === +d.id); if (!a) return;
@@ -2058,7 +2110,7 @@ const actions = {
   logout: async () => {
     if (!confirm('ออกจากระบบ?')) return;
     await sb.auth.signOut();
-    Object.assign(state, { session: null, role: 'requester', me: { name: '', dept: '', username: '' }, anns: [], annEdit: null, acts: [], actShares: null, view: '', open: [], openMap: new Map(), docs: [], reqs: [], models: [], modelMap: new Map() });
+    Object.assign(state, { session: null, role: 'requester', me: { name: '', dept: '', username: '' }, anns: [], annEdit: null, annImgs: new Map(), annDraft: null, acts: [], actShares: null, view: '', open: [], openMap: new Map(), docs: [], reqs: [], models: [], modelMap: new Map() });
     render();
   },
   exportCsv: () => guarded(async () => {
@@ -2118,6 +2170,12 @@ function onBind(e) {
   if (t.dataset.reti) { const l = state.iopen.find(x => x.id === +t.dataset.reti); if (!l) return;
     const v = Math.max(0, Math.min(ilRem(l), Math.floor(+t.value || 0))); if (v) state.retItems[l.id] = v; else delete state.retItems[l.id]; saveDraft();
     if (e.type === 'change') renderRet(); else { const b = $('#retSum'); if (b) b.innerHTML = retSumHtml(); } return; }
+  if (t.id === 'anFiles' && e.type === 'change') {
+    const r = state.annDraft; if (!r) return;
+    const files = [...t.files].slice(0, 6 - r.keep.length - r.add.length); t.value = '';
+    (async () => { for (const f of files) { try { r.add.push(await shrinkImage(f)); } catch (err) { toast(err.message, true); } $('#annImgEd').innerHTML = annImgEdHtml(); } })();
+    return;
+  }
   if (t.classList?.contains('actck') && e.type === 'change') {
     const id = +t.dataset.id; if (!state.actSel) return; t.checked ? state.actSel.add(id) : state.actSel.delete(id); t.closest('.act-tr')?.classList.toggle('picked', t.checked); renderSelBar(); return;
   }
