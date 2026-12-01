@@ -145,6 +145,21 @@ create table if not exists public.item_loans (
   closed_at   timestamptz
 );
 create index if not exists item_loans_open_idx on public.item_loans(person) where closed_at is null;
+-- v4.6 IMEI / ซีเรียลของ “ของใช้” (ไม่บังคับ) — ของใช้ยังนับเป็นจำนวน แต่บันทึกเลขไว้ตามตัวได้
+alter table public.document_items add column if not exists serials text[] not null default '{}';
+alter table public.item_loans     add column if not exists serials text[] not null default '{}';
+create table if not exists public.item_serials (
+  id         bigint generated always as identity primary key,
+  model_id   bigint not null references public.models(id) on delete cascade,
+  serial     text not null unique,
+  status     text not null default 'IN_STOCK' check (status in ('IN_STOCK','OUT')),
+  issue_doc  text,
+  person     text not null default '',
+  loan_id    bigint,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists item_serials_model_idx on public.item_serials(model_id, status);
 alter table public.loans     add column if not exists req_no   text;
 alter table public.documents add column if not exists req_no   text not null default '';
 -- รับคืนไม่ครบ: เก็บรายการเครื่องที่ยังไม่คืน + เหตุผล ไว้ในใบรับคืน และเหตุผลล่าสุดไว้ที่เครื่อง
@@ -160,25 +175,49 @@ create index if not exists loans_req_idx on public.loans(req_no);
 alter table public.profiles add column if not exists username text not null default '';
 alter table public.profiles add column if not exists name     text not null default '';
 alter table public.profiles add column if not exists dept     text not null default '';
+-- v5.0 สิทธิ์แยกรายคน (ติ๊กได้หลายอย่าง)
+alter table public.profiles add column if not exists can_request boolean not null default false;  -- ขอเบิก
+alter table public.profiles add column if not exists can_issue   boolean not null default false;  -- จ่าย/คืน/สต็อก/บิล
+alter table public.profiles add column if not exists can_act     boolean not null default false;  -- บันทึก Activate
+alter table public.profiles add column if not exists can_actview boolean not null default false;  -- ดู Activate ทั้งหมด (อย่างเดียว)
+alter table public.profiles add column if not exists is_admin    boolean not null default false;  -- จัดการผู้ใช้/ตั้งค่า
 create unique index if not exists profiles_username_uq on public.profiles(lower(username)) where username <> '';
 
+create table if not exists public.app_settings (key text primary key, value jsonb not null);
 -- ───────── ผู้ใช้ / สิทธิ์ ─────────
 -- อัปเกรดจากเวอร์ชันแรก: ผู้ใช้ที่มีอยู่แล้วทั้งหมด = ผู้จ่ายเบิก (เจ้าหน้าที่คลังเดิม)
 insert into public.profiles(user_id, email, role)
 select id, coalesce(email, ''), 'issuer' from auth.users
 on conflict (user_id) do nothing;
 
+-- v5.0 ย้ายสิทธิ์จากบทบาทเดิม (ทำครั้งเดียว): ผู้จ่ายเบิก = ทุกสิทธิ์ · ผู้เบิก = เบิก (+ Activate ถ้าเดิมเปิดให้) · ผู้ดู Activate = ดูอย่างเดียว
+do $$
+begin
+  if not exists (select 1 from public.app_settings where key = 'perms_v5') then
+    update public.profiles set can_request = true, can_issue = true, can_act = true, is_admin = true where role = 'issuer';
+    update public.profiles set can_request = true,
+      can_act = coalesce((select value #>> '{}' from public.app_settings where key = 'act_access'), 'all') <> 'issuer' where role = 'requester';
+    update public.profiles set can_actview = true where role = 'viewer';
+    update public.app_settings set value = '"all"' where key = 'act_access' and value #>> '{}' = 'issuer';
+    insert into public.app_settings(key, value) values ('perms_v5', 'true');
+  end if;
+end $$;
+
 -- ผู้ใช้ใหม่ = ผู้เบิก (ยกเว้นคนแรกของระบบที่ยังไม่มีผู้จ่ายเบิกเลย → เป็นผู้จ่ายเบิก)
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   -- สิทธิ์ไม่รับจาก metadata (กันคนสมัครเองแล้วตั้งตัวเป็นผู้จ่ายเบิก)
-  insert into profiles(user_id, email, role, username, name, dept)
+  insert into profiles(user_id, email, role, username, name, dept, can_request, can_issue, can_act, is_admin)
   values (new.id, coalesce(new.email, ''),
-          case when exists (select 1 from profiles where role = 'issuer') then 'requester' else 'issuer' end,
+          case when exists (select 1 from profiles where role = 'issuer' or is_admin) then 'requester' else 'issuer' end,
           lower(coalesce(trim(new.raw_user_meta_data->>'username'), '')),
           coalesce(trim(new.raw_user_meta_data->>'name'), ''),
-          coalesce(trim(new.raw_user_meta_data->>'dept'), ''))
+          coalesce(trim(new.raw_user_meta_data->>'dept'), ''),
+          true,
+          not exists (select 1 from profiles where role = 'issuer' or is_admin),
+          not exists (select 1 from profiles where role = 'issuer' or is_admin),
+          not exists (select 1 from profiles where role = 'issuer' or is_admin))
   on conflict (user_id) do nothing;
   return new;
 end $$;
@@ -186,9 +225,31 @@ drop trigger if exists on_auth_user_created_profile on auth.users;
 create trigger on_auth_user_created_profile after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- “ผู้จ่ายเบิก” = มีสิทธิ์จ่าย (ชื่อฟังก์ชันเดิม ใช้ทั้งระบบ)
 create or replace function public.is_issuer()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from profiles where user_id = auth.uid() and role = 'issuer')
+  select coalesce((select can_issue from profiles where user_id = auth.uid()), false)
+$$;
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select is_admin from profiles where user_id = auth.uid()), false)
+$$;
+create or replace function public.can_request()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select can_request from profiles where user_id = auth.uid()), false)
+$$;
+create or replace function public.can_act()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select can_act from profiles where user_id = auth.uid()), false)
+$$;
+create or replace function public.can_actview()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select can_actview from profiles where user_id = auth.uid()), false)
+$$;
+-- แก้/ลบ Activate ของคนอื่นได้: ผู้ดูแล หรือ คนที่มีทั้งสิทธิ์ Activate + จ่าย
+create or replace function public.act_editor()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select is_admin or (can_act and can_issue) from profiles where user_id = auth.uid()), false)
 $$;
 
 -- แก้ชื่อ/แผนกของตัวเอง
@@ -202,9 +263,10 @@ end $$;
 -- v3.1 บัญชี “ผู้ดู Activate” (viewer): เห็นเฉพาะเมนู Activate ดูอย่างเดียว
 alter table public.profiles drop constraint if exists profiles_role_check;
 alter table public.profiles add constraint profiles_role_check check (role in ('requester','issuer','viewer'));
+-- “ดูอย่างเดียว” สำหรับ Activate = ไม่มีสิทธิ์บันทึก Activate
 create or replace function public.is_viewer()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from profiles where user_id = auth.uid() and role = 'viewer')
+  select not can_act()
 $$;
 revoke all on function public.is_viewer() from public, anon;
 grant execute on function public.is_viewer() to authenticated;
@@ -212,10 +274,22 @@ grant execute on function public.is_viewer() to authenticated;
 create or replace function public.set_role(p_user uuid, p_role text)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if p_user = auth.uid() then raise exception 'เปลี่ยนสิทธิ์ของตัวเองไม่ได้'; end if;
   if p_role not in ('requester','issuer','viewer') then raise exception 'สิทธิ์ไม่ถูกต้อง'; end if;
   update profiles set role = p_role where user_id = p_user;
+end $$;
+-- ตั้งสิทธิ์รายคน (ผู้ดูแลระบบ) — เอาสิทธิ์ผู้ดูแลของตัวเองออกไม่ได้
+create or replace function public.set_perms(p_user uuid, p_request boolean, p_issue boolean, p_act boolean, p_actview boolean, p_admin boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
+  if p_user = auth.uid() and not coalesce(p_admin, false) then raise exception 'เอาสิทธิ์ผู้ดูแลระบบของตัวเองออกไม่ได้'; end if;
+  update profiles set can_request = coalesce(p_request, false), can_issue = coalesce(p_issue, false), can_act = coalesce(p_act, false),
+    can_actview = coalesce(p_actview, false), is_admin = coalesce(p_admin, false),
+    role = case when coalesce(p_issue, false) or coalesce(p_admin, false) then 'issuer' when coalesce(p_request, false) then 'requester' else 'viewer' end
+  where user_id = p_user;
+  if not found then raise exception 'ไม่พบผู้ใช้'; end if;
 end $$;
 
 -- ───────── เลขที่เอกสาร (เวลาไทย) — REQ-/ISS-/RET-YYMMDD-001 ─────────
@@ -233,7 +307,6 @@ end $$;
 -- ข้อดี: ไม่ติดการตรวจอีเมล/นโยบายรหัสผ่านของ Supabase · ไม่ต้องเปิด "Allow new users to sign up" / ปิด "Confirm email"
 create extension if not exists pgcrypto with schema extensions;
 
-create table if not exists public.app_settings (key text primary key, value jsonb not null);
 insert into public.app_settings(key, value) values ('allow_signup', 'true') on conflict (key) do nothing;
 
 -- ค่าที่หน้าเข้าสู่ระบบต้องรู้ (เรียกได้โดยไม่ต้องล็อกอิน)
@@ -246,18 +319,19 @@ $$;
 create or replace function public.set_allow_signup(p_on boolean)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   insert into app_settings(key, value) values ('allow_signup', to_jsonb(coalesce(p_on, true)))
   on conflict (key) do update set value = excluded.value;
 end $$;
 
 -- สมัครเอง (ไม่ต้องล็อกอิน → ผู้เบิก) หรือผู้จ่ายเบิกเพิ่มให้ (เลือกสิทธิ์ได้)
+drop function if exists public.app_signup(text,text,text,text,text);
 create or replace function public.app_signup(
-  p_username text, p_password text, p_name text, p_dept text default '', p_role text default 'requester')
+  p_username text, p_password text, p_name text, p_dept text default '', p_role text default 'requester', p_perms jsonb default null)
 returns uuid language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_u text := lower(trim(coalesce(p_username, ''))); v_email text; v_id uuid := gen_random_uuid();
-  v_issuer boolean := is_issuer(); v_role text := coalesce(p_role, 'requester');
+  v_issuer boolean := is_admin(); v_role text := coalesce(p_role, 'requester');
 begin
   if v_u !~ '^[a-z0-9._-]{3,30}$' then raise exception 'ID ต้องเป็นตัวอังกฤษพิมพ์เล็ก/ตัวเลข/จุด/ขีด 3–30 ตัว'; end if;
   if length(coalesce(p_password, '')) < 6 then raise exception 'รหัสผ่านอย่างน้อย 6 ตัว'; end if;
@@ -266,7 +340,7 @@ begin
   if not v_issuer then
     if v_role <> 'requester' then raise exception 'ไม่มีสิทธิ์สร้างบัญชีประเภทนี้'; end if;
     if coalesce((select value from app_settings where key = 'allow_signup'), 'true'::jsonb) <> 'true'::jsonb then
-      raise exception 'ระบบปิดการสมัครเองอยู่ — ขอบัญชีจากผู้จ่ายเบิก';
+      raise exception 'ระบบปิดการสมัครเองอยู่ — ขอบัญชีจากผู้ดูแลระบบ';
     end if;
   end if;
   v_email := v_u || '@loan.local';
@@ -289,7 +363,18 @@ begin
           jsonb_build_object('sub', v_id::text, 'email', v_email, 'email_verified', true),
           'email', now(), now(), now());
   -- profile ถูกสร้างโดย trigger on_auth_user_created_profile แล้ว
-  if v_issuer then update profiles set role = v_role where user_id = v_id; end if;
+  if v_issuer then
+    update profiles set role = v_role where user_id = v_id;
+    if p_perms is not null then
+      update profiles set can_request = coalesce((p_perms->>'request')::boolean, false), can_issue = coalesce((p_perms->>'issue')::boolean, false),
+        can_act = coalesce((p_perms->>'act')::boolean, false), can_actview = coalesce((p_perms->>'actview')::boolean, false),
+        is_admin = coalesce((p_perms->>'admin')::boolean, false) where user_id = v_id;
+    else
+      update profiles set can_request = v_role <> 'viewer', can_issue = v_role = 'issuer', can_act = v_role <> 'viewer', can_actview = v_role = 'viewer', is_admin = v_role = 'issuer' where user_id = v_id;
+    end if;
+  else
+    update profiles set can_request = true, can_act = coalesce((select value #>> '{}' from app_settings where key = 'act_access'), 'all') = 'all' where user_id = v_id;
+  end if;
   return v_id;
 end $$;
 
@@ -297,7 +382,7 @@ end $$;
 create or replace function public.admin_set_password(p_user uuid, p_password text)
 returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if length(coalesce(p_password, '')) < 6 then raise exception 'รหัสผ่านอย่างน้อย 6 ตัว'; end if;
   update auth.users set encrypted_password = crypt(p_password, gen_salt('bf')), updated_at = now() where id = p_user;
   if not found then raise exception 'ไม่พบผู้ใช้'; end if;
@@ -575,8 +660,8 @@ $$;
 create or replace function public.act_set_access(p_mode text)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
-  if p_mode not in ('all','own','issuer') then raise exception 'ค่าสิทธิ์ไม่ถูกต้อง'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
+  if p_mode not in ('all','own') then raise exception 'ค่าสิทธิ์ไม่ถูกต้อง'; end if;
   insert into app_settings(key, value) values ('act_access', to_jsonb(p_mode)) on conflict (key) do update set value = excluded.value;
 end $$;
 
@@ -587,8 +672,7 @@ returns bigint language plpgsql security definer set search_path = public as $$
 declare v_imei text := upper(trim(coalesce(p_imei, ''))); v_model text := trim(coalesce(p_model, '')); v_id bigint; a activations%rowtype;
 begin
   if auth.uid() is null then raise exception 'ต้องเข้าสู่ระบบก่อน'; end if;
-  if is_viewer() then raise exception 'บัญชีผู้ดู Activate ดูได้อย่างเดียว'; end if;
-  if act_access() = 'issuer' and not is_issuer() then raise exception 'การ Activate เปิดให้เฉพาะผู้จ่ายเบิก'; end if;
+  if not can_act() then raise exception 'บัญชีนี้ไม่มีสิทธิ์บันทึก Activate'; end if;
   if v_imei !~ '^[A-Z0-9-]{5,30}$' then raise exception 'IMEI ไม่ถูกต้อง'; end if;
   if p_at is not null and p_at > now() + interval '10 minutes' then raise exception 'วันที่ Activate อยู่ในอนาคตไม่ได้'; end if;
   select * into a from activations where imei = v_imei;
@@ -611,8 +695,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare r jsonb; v_imei text; v_model text; v_mid bigint; v_color text; v_at timestamptz; v_add int := 0; v_skip jsonb := '[]'; a activations%rowtype;
 begin
   if auth.uid() is null then raise exception 'ต้องเข้าสู่ระบบก่อน'; end if;
-  if is_viewer() then raise exception 'บัญชีผู้ดู Activate ดูได้อย่างเดียว'; end if;
-  if act_access() = 'issuer' and not is_issuer() then raise exception 'การ Activate เปิดให้เฉพาะผู้จ่ายเบิก'; end if;
+  if not can_act() then raise exception 'บัญชีนี้ไม่มีสิทธิ์บันทึก Activate'; end if;
   if jsonb_typeof(p_rows) <> 'array' then raise exception 'ข้อมูลไม่ถูกต้อง'; end if;
   if jsonb_array_length(p_rows) > 2000 then raise exception 'นำเข้าได้ครั้งละไม่เกิน 2000 แถว'; end if;
   for r in select * from jsonb_array_elements(p_rows) loop
@@ -641,7 +724,7 @@ declare a activations%rowtype; v_model text := trim(coalesce(p_model, ''));
 begin
   select * into a from activations where id = p_id for update;
   if not found then raise exception 'ไม่พบรายการ'; end if;
-  if not (is_issuer() or (a.created_by = auth.uid() and act_access() <> 'issuer' and not is_viewer())) then raise exception 'แก้ได้เฉพาะผู้จ่ายเบิก หรือคนที่บันทึกเอง'; end if;
+  if not (act_editor() or (a.created_by = auth.uid() and can_act())) then raise exception 'แก้ได้เฉพาะผู้จ่ายเบิก หรือคนที่บันทึกเอง'; end if;
   if p_at is null then raise exception 'กรุณาระบุวันที่'; end if;
   if p_at > now() + interval '10 minutes' then raise exception 'วันที่ Activate อยู่ในอนาคตไม่ได้'; end if;
   if p_model_id is not null then select name into v_model from models where id = p_model_id; end if;
@@ -658,7 +741,7 @@ declare v_n int;
 begin
   if auth.uid() is null then raise exception 'ต้องเข้าสู่ระบบก่อน'; end if;
   if cardinality(coalesce(p_ids, '{}')) = 0 then raise exception 'ยังไม่ได้เลือกรายการ'; end if;
-  if not is_issuer() and (act_access() = 'issuer' or is_viewer() or exists (select 1 from activations where id = any(p_ids) and created_by is distinct from auth.uid())) then
+  if not act_editor() and (not can_act() or exists (select 1 from activations where id = any(p_ids) and created_by is distinct from auth.uid())) then
     raise exception 'ลบได้เฉพาะรายการที่คุณบันทึกเอง';
   end if;
   delete from activations where id = any(p_ids);
@@ -670,14 +753,14 @@ end $$;
 create or replace function public.act_share_get()
 returns jsonb language plpgsql security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   return coalesce((select value from app_settings where key = 'act_share'), '{"on":false,"token":""}'::jsonb);
 end $$;
 create or replace function public.act_share_set(p_on boolean, p_new boolean)
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare cur jsonb := coalesce((select value from app_settings where key = 'act_share'), '{"on":false,"token":""}'::jsonb); v_tok text;
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   v_tok := cur->>'token';
   if coalesce(p_new, false) or coalesce(v_tok, '') = '' then
     v_tok := translate(encode(gen_random_bytes(18), 'base64'), '+/=', '-_');
@@ -711,7 +794,7 @@ $$;
 create or replace function public.act_share_list()
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   return coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'keywords', s.keywords, 'token', s.token, 'on', s.is_on,
            'count', (select count(*) from activations a where act_share_match(a.model, s.keywords))) order by s.id) from act_shares s), '[]');
 end $$;
@@ -720,7 +803,7 @@ create or replace function public.act_share_save(p_id bigint, p_name text, p_key
 returns bigint language plpgsql security definer set search_path = public, extensions as $$
 declare v_id bigint; v_kw text[]; v_tok text := translate(encode(gen_random_bytes(18), 'base64'), '+/=', '-_');
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if coalesce(trim(p_name), '') = '' then raise exception 'กรุณาตั้งชื่อลิงก์'; end if;
   select coalesce(array_agg(distinct trim(k)) filter (where trim(k) <> ''), '{}') into v_kw from unnest(coalesce(p_keywords, '{}')) k;
   if p_id is null then
@@ -735,7 +818,7 @@ end $$;
 create or replace function public.act_share_delete(p_id bigint)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   delete from act_shares where id = p_id;
 end $$;
 
@@ -759,7 +842,7 @@ declare a activations%rowtype;
 begin
   select * into a from activations where id = p_id;
   if not found then raise exception 'ไม่พบรายการ'; end if;
-  if not (is_issuer() or (a.created_by = auth.uid() and act_access() <> 'issuer' and not is_viewer())) then raise exception 'ลบได้เฉพาะผู้จ่ายเบิก หรือคนที่บันทึกเอง'; end if;
+  if not (act_editor() or (a.created_by = auth.uid() and can_act())) then raise exception 'ลบได้เฉพาะผู้จ่ายเบิก หรือคนที่บันทึกเอง'; end if;
   delete from activations where id = p_id;
 end $$;
 
@@ -805,6 +888,30 @@ begin
   return v_id;
 end $$;
 
+-- ลง IMEI/ซีเรียลของใช้ที่อยู่ในคลัง (ไม่เปลี่ยนจำนวนสต็อก — จำนวนรับเข้าด้วย stock_adjust) · ข้ามเลขที่มีอยู่แล้ว
+create or replace function public.item_serial_add(p_model_id bigint, p_serials text[])
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare m models%rowtype; v_s text; v_add int := 0; v_dup text[] := '{}'; v_n int;
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  select * into m from models where id = p_model_id;
+  if not found or m.kind <> 'item' then raise exception 'ไม่พบของใช้นี้'; end if;
+  for v_s in select distinct upper(regexp_replace(x, '\s', '', 'g')) from unnest(coalesce(p_serials, '{}')) x where trim(x) <> '' loop
+    if v_s !~ '^[A-Z0-9/._-]{3,40}$' then raise exception 'IMEI / ซีเรียล “%” ไม่ถูกต้อง', v_s; end if;
+    if exists (select 1 from item_serials where serial = v_s) or exists (select 1 from devices where imei = v_s) then v_dup := v_dup || v_s; continue; end if;
+    insert into item_serials(model_id, serial) values (m.id, v_s); v_add := v_add + 1;
+  end loop;
+  select count(*) into v_n from item_serials where model_id = m.id and status = 'IN_STOCK';
+  return jsonb_build_object('added', v_add, 'dup', to_jsonb(v_dup), 'in_stock', v_n, 'stock', m.stock);
+end $$;
+create or replace function public.item_serial_delete(p_ids bigint[])
+returns int language plpgsql security definer set search_path = public as $$
+declare v_n int;
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  delete from item_serials where id = any(coalesce(p_ids, '{}')); get diagnostics v_n = row_count; return v_n;
+end $$;
+
 -- p_mode: add = รับเข้า, sub = ตัดออก, set = ตั้งยอดตามที่ตรวจนับ
 create or replace function public.stock_adjust(p_model_id bigint, p_mode text, p_qty int, p_note text, p_by text)
 returns int language plpgsql security definer set search_path = public as $$
@@ -838,7 +945,7 @@ returns text language plpgsql security definer set search_path = public as $$
 declare v_no text; it jsonb; m models%rowtype; q int; rec record; v_av int;
 begin
   if auth.uid() is null then raise exception 'ต้องเข้าสู่ระบบก่อน'; end if;
-  if is_viewer() then raise exception 'บัญชีผู้ดู Activate ขอเบิกไม่ได้'; end if;
+  if not can_request() then raise exception 'บัญชีนี้ไม่มีสิทธิ์ขอเบิก'; end if;
   if coalesce(trim(p_person), '') = '' then raise exception 'กรุณาระบุผู้เบิก'; end if;
   if jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
     raise exception 'ยังไม่ได้เลือกรุ่น';
@@ -888,7 +995,7 @@ returns text language plpgsql security definer set search_path = public as $$
 declare
   r requests%rowtype; ri request_items%rowtype; v_no text; it jsonb; dv devices%rowtype;
   v_imei text; v_model text; v_holder text; n int; rec record; v_bal int; v_by text := coalesce(trim(p_by),'');
-  v_dev jsonb; v_itm jsonb; m models%rowtype;
+  v_dev jsonb; v_itm jsonb; m models%rowtype; v_ser text[]; v_s text; v_lid bigint; sx item_serials%rowtype;
 begin
   if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
   select * into r from requests where req_no = p_req_no for update;
@@ -952,6 +1059,18 @@ begin
   for it in select * from jsonb_array_elements(v_itm) loop
     select * into m from models where id = (it->>'model_id')::bigint for update;
     if m.stock < (it->>'qty')::int then raise exception '% คงเหลือ % % (จ่าย %)', m.name, m.stock, m.unit, (it->>'qty')::int; end if;
+    -- IMEI/ซีเรียลของใช้ (ไม่บังคับ): ไม่เกินจำนวนที่จ่าย · ต้องไม่ถูกเบิกอยู่ · ต้องไม่เป็นของรุ่นอื่น
+    select coalesce(array_agg(distinct upper(regexp_replace(t, '\s', '', 'g'))), '{}') into v_ser
+    from jsonb_array_elements(p_items) x, jsonb_array_elements_text(coalesce(x->'serials', '[]')) t
+    where (x->>'model_id')::bigint = m.id and coalesce(trim(x->>'imei'), '') = '' and trim(t) <> '';
+    if cardinality(v_ser) > (it->>'qty')::int then raise exception '% ใส่ IMEI/ซีเรียล % เลข แต่จ่ายแค่ %', m.name, cardinality(v_ser), (it->>'qty')::int; end if;
+    foreach v_s in array v_ser loop
+      if v_s !~ '^[A-Z0-9/._-]{3,40}$' then raise exception 'IMEI / ซีเรียล “%” ไม่ถูกต้อง', v_s; end if;
+      select * into sx from item_serials where serial = v_s;
+      if found and sx.status = 'OUT' then raise exception '% ถูกเบิกอยู่แล้ว (%)', v_s, coalesce(nullif(sx.person, ''), sx.issue_doc); end if;
+      if found and sx.model_id <> m.id then raise exception '% เป็นของ % ไม่ใช่ %', v_s, (select name from models where id = sx.model_id), m.name; end if;
+      if exists (select 1 from devices where imei = v_s) then raise exception '% เป็น IMEI ของเครื่อง (ไม่ใช่ของใช้)', v_s; end if;
+    end loop;
   end loop;
 
   v_no := next_doc_no('ISS');
@@ -960,11 +1079,19 @@ begin
 
   for it in select * from jsonb_array_elements(v_itm) loop
     select * into m from models where id = (it->>'model_id')::bigint;
-    insert into document_items(doc_no, imei, model, qty) values (v_no, '', m.name, (it->>'qty')::int);
+    select coalesce(array_agg(distinct upper(regexp_replace(t, '\s', '', 'g'))), '{}') into v_ser
+    from jsonb_array_elements(p_items) x, jsonb_array_elements_text(coalesce(x->'serials', '[]')) t
+    where (x->>'model_id')::bigint = m.id and coalesce(trim(x->>'imei'), '') = '' and trim(t) <> '';
+    insert into document_items(doc_no, imei, model, qty, serials) values (v_no, '', m.name, (it->>'qty')::int, v_ser);
+    v_lid := null;
     if m.returnable then
-      insert into item_loans(model_id, model, unit, person, dept, purpose, req_no, issue_doc, qty, issued_by)
-      values (m.id, m.name, m.unit, r.person, r.dept, r.purpose, p_req_no, v_no, (it->>'qty')::int, v_by);
+      insert into item_loans(model_id, model, unit, person, dept, purpose, req_no, issue_doc, qty, issued_by, serials)
+      values (m.id, m.name, m.unit, r.person, r.dept, r.purpose, p_req_no, v_no, (it->>'qty')::int, v_by, v_ser) returning id into v_lid;
     end if;
+    foreach v_s in array v_ser loop
+      insert into item_serials(model_id, serial, status, issue_doc, person, loan_id) values (m.id, v_s, 'OUT', v_no, r.person, v_lid)
+      on conflict (serial) do update set status = 'OUT', issue_doc = excluded.issue_doc, person = excluded.person, loan_id = excluded.loan_id, updated_at = now();
+    end loop;
   end loop;
   for it in select * from jsonb_array_elements(v_dev) loop
     v_imei := upper(trim(it->>'imei'));
@@ -1066,8 +1193,13 @@ begin
                        else last_note end,
       closed_at = case when returned + v_r + lost + v_l >= qty then now() end
     where id = (it->>'id')::bigint returning * into il;
+    -- คืนครบโดยไม่มีของหาย → IMEI/ซีเรียลของรายการนี้กลับเข้าคลัง
+    if il.closed_at is not null and il.lost = 0 and cardinality(il.serials) > 0 then
+      update item_serials set status = 'IN_STOCK', issue_doc = null, person = '', loan_id = null, updated_at = now() where loan_id = il.id;
+    end if;
     if v_r > 0 then
-      insert into document_items(doc_no, imei, model, qty) values (v_no, '', il.model, v_r);
+      insert into document_items(doc_no, imei, model, qty, serials)
+      values (v_no, '', il.model, v_r, case when il.closed_at is not null and il.lost = 0 then il.serials else '{}' end);
       update models set stock = stock + v_r where id = il.model_id returning stock into v_bal;
       insert into stock_moves(model_id, delta, balance, reason, ref, by_name) values (il.model_id, v_r, v_bal, 'RETURN', v_no, v_by);
     end if;
@@ -1117,13 +1249,14 @@ end $$;
 create or replace function public.admin_reset(p_scope text, p_confirm text)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if coalesce(trim(p_confirm), '') <> 'ล้างข้อมูล' then raise exception 'คำยืนยันไม่ถูกต้อง — พิมพ์คำว่า ล้างข้อมูล'; end if;
   if p_scope = 'tx' then
     truncate request_items, requests, document_items, item_loans, loans, documents, stock_moves, doc_counters restart identity;
+    update item_serials set status = 'IN_STOCK', issue_doc = null, person = '', loan_id = null;
     delete from devices where status <> 'IN_STOCK'; -- เก็บเฉพาะเครื่องที่อยู่ในคลัง
   elsif p_scope = 'all' then
-    truncate request_items, requests, document_items, item_loans, loans, documents, stock_moves, doc_counters, activations, devices, models restart identity;
+    truncate request_items, requests, document_items, item_loans, item_serials, loans, documents, stock_moves, doc_counters, activations, devices, models restart identity;
   else
     raise exception 'ขอบเขตการล้างไม่ถูกต้อง';
   end if;
@@ -1162,7 +1295,7 @@ drop policy if exists "read activations"    on public.activations;
 
 -- ผู้จ่ายเบิกเห็นทุกอย่าง · ผู้เบิกเห็นเฉพาะคำขอ/ใบจ่าย/เครื่องของคำขอตัวเอง
 create policy "read profiles" on public.profiles for select to authenticated
-  using (user_id = auth.uid() or is_issuer());
+  using (user_id = auth.uid() or is_issuer() or is_admin());
 create policy "read models" on public.models for select to authenticated using (true);
 -- ผู้เบิกเห็นเฉพาะประกาศที่เปิดอยู่และยังไม่หมดเวลา · ผู้จ่ายเบิกเห็นทั้งหมด (รวมที่ซ่อนไว้)
 create policy "read announcements" on public.announcements for select to authenticated
@@ -1177,11 +1310,16 @@ grant select on public.ann_images to authenticated;
 create policy "read stock_moves" on public.stock_moves for select to authenticated using (is_issuer());
 create policy "read devices" on public.devices for select to authenticated using (is_issuer());
 create policy "read activations" on public.activations for select to authenticated
-  using (is_issuer() or is_viewer() or act_access() = 'all' or (act_access() = 'own' and created_by = auth.uid()));
+  using (is_admin() or can_actview() or (can_act() and (act_access() = 'all' or created_by = auth.uid())));
 create policy "read requests" on public.requests for select to authenticated
   using (created_by = auth.uid() or is_issuer());
 create policy "read request_items" on public.request_items for select to authenticated
   using (exists (select 1 from requests r where r.req_no = request_items.req_no));
+alter table public.item_serials enable row level security;
+drop policy if exists "read item_serials" on public.item_serials;
+create policy "read item_serials" on public.item_serials for select to authenticated using (is_issuer());
+revoke all on public.item_serials from anon, authenticated;
+grant select on public.item_serials to authenticated;
 alter table public.item_loans enable row level security;
 drop policy if exists "read item_loans" on public.item_loans;
 create policy "read item_loans" on public.item_loans for select to authenticated
@@ -1205,6 +1343,9 @@ grant select on public.documents, public.document_items, public.loans,
 revoke all on function public.next_doc_no(text) from public, anon, authenticated;
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.set_role(uuid,text)                              from public, anon;
+revoke all on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean) from public, anon;
+grant execute on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean) to authenticated;
+grant execute on function public.is_admin(), public.can_request(), public.can_act(), public.can_actview(), public.act_editor() to authenticated;
 revoke all on function public.profile_update(text,text)                        from public, anon;
 revoke all on function public.admin_reset(text,text)                           from public, anon;
 revoke all on function public.model_save(bigint,text,boolean,int,text)         from public, anon;
@@ -1214,6 +1355,10 @@ revoke all on function public.req_cancel(text,text)                            f
 revoke all on function public.req_fulfill(text,text,jsonb)                     from public, anon;
 revoke all on function public.dev_return(text[],text,text,text[],text,text[],jsonb) from public, anon;
 revoke all on function public.item_save(bigint,text,text,boolean,boolean,int,text) from public, anon;
+revoke all on function public.item_serial_add(bigint,text[]) from public, anon;
+revoke all on function public.item_serial_delete(bigint[])   from public, anon;
+grant execute on function public.item_serial_add(bigint,text[]) to authenticated;
+grant execute on function public.item_serial_delete(bigint[])   to authenticated;
 grant execute on function public.item_save(bigint,text,text,boolean,boolean,int,text) to authenticated;
 grant execute on function public.is_issuer()                                   to authenticated;
 grant execute on function public.set_role(uuid,text)                           to authenticated;
@@ -1221,11 +1366,11 @@ grant execute on function public.profile_update(text,text)                     t
 grant execute on function public.admin_reset(text,text)                        to authenticated;
 revoke all on function public.app_config()                                     from public;
 revoke all on function public.set_allow_signup(boolean)                        from public, anon;
-revoke all on function public.app_signup(text,text,text,text,text)             from public;
+revoke all on function public.app_signup(text,text,text,text,text,jsonb)       from public;
 revoke all on function public.admin_set_password(uuid,text)                    from public, anon;
 revoke all on function public.my_set_password(text)                            from public, anon;
 grant execute on function public.app_config()                                  to anon, authenticated;
-grant execute on function public.app_signup(text,text,text,text,text)          to anon, authenticated;
+grant execute on function public.app_signup(text,text,text,text,text,jsonb)    to anon, authenticated;
 grant execute on function public.set_allow_signup(boolean)                     to authenticated;
 grant execute on function public.admin_set_password(uuid,text)                 to authenticated;
 grant execute on function public.my_set_password(text)                         to authenticated;
@@ -1288,5 +1433,122 @@ grant execute on function public.req_create(text,text,text,text,text,jsonb)    t
 grant execute on function public.req_cancel(text,text)                         to authenticated;
 grant execute on function public.req_fulfill(text,text,jsonb)                  to authenticated;
 grant execute on function public.dev_return(text[],text,text,text[],text,text[],jsonb) to authenticated;
+
+-- ============ v5.0 บิลที่ไม่ถูกต้อง (เฉพาะผู้จ่ายเบิก) ============
+create table if not exists public.bad_bills (
+  id         bigint generated always as identity primary key,
+  bill_date  date not null,
+  bill_no    text,
+  sales      text not null check (length(sales) between 1 and 120),
+  category   text not null check (length(category) between 1 and 80),
+  reason     text check (length(reason) <= 2000),
+  by_name    text,
+  created_by uuid default auth.uid(),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists bad_bills_date_idx on public.bad_bills(bill_date desc, id desc);
+create table if not exists public.bill_images (
+  id         bigint generated always as identity primary key,
+  bill_id    bigint not null references public.bad_bills(id) on delete cascade,
+  pos        int not null default 0,
+  data       text not null check (data ~ '^data:image/(jpeg|png|webp);base64,' and length(data) <= 1500000),
+  created_at timestamptz not null default now()
+);
+create index if not exists bill_images_bill_idx on public.bill_images(bill_id, pos, id);
+insert into public.app_settings(key, value) values ('bill_cats',
+  '["เอกสารไม่ครบ","ลายเซ็นไม่ครบ","ข้อมูลลูกค้าผิด","รุ่น/IMEI ผิด","ราคา/ยอดเงินผิด","อื่นๆ"]')
+  on conflict (key) do nothing;
+
+create or replace function public.bill_cats()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  return coalesce((select value from app_settings where key = 'bill_cats'), '[]'::jsonb);
+end $$;
+create or replace function public.bill_cats_set(p_cats jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+declare v jsonb;
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  select coalesce(jsonb_agg(distinct t), '[]'::jsonb) into v
+    from (select left(btrim(x), 80) t from jsonb_array_elements_text(coalesce(p_cats, '[]')) x) s where t <> '';
+  if jsonb_array_length(v) = 0 then raise exception 'ต้องมีหัวข้ออย่างน้อย 1 หัวข้อ'; end if;
+  if jsonb_array_length(v) > 40 then raise exception 'หัวข้อมากเกินไป (สูงสุด 40)'; end if;
+  -- คงลำดับที่ผู้ใช้ส่งมา
+  select jsonb_agg(t order by min_i) into v from (
+    select left(btrim(x), 80) t, min(i) min_i from jsonb_array_elements_text(p_cats) with ordinality a(x, i)
+    where btrim(x) <> '' group by 1) s;
+  insert into app_settings(key, value) values ('bill_cats', v) on conflict (key) do update set value = excluded.value;
+end $$;
+
+create or replace function public.bill_save(p_id bigint, p_date date, p_no text, p_sales text, p_cat text, p_reason text, p_by text)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint;
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if p_date is null then raise exception 'กรุณาใส่วันที่บิล'; end if;
+  if p_date > (now() at time zone 'Asia/Bangkok')::date + 1 then raise exception 'วันที่บิลอยู่ในอนาคต'; end if;
+  if coalesce(btrim(p_sales), '') = '' then raise exception 'กรุณาใส่ชื่อเซลล์'; end if;
+  if coalesce(btrim(p_cat), '') = '' then raise exception 'กรุณาเลือกหัวข้อที่ผิด'; end if;
+  if btrim(p_cat) = 'อื่นๆ' and coalesce(btrim(p_reason), '') = '' then raise exception 'หัวข้อ “อื่นๆ” ต้องใส่รายละเอียดว่าผิดเพราะอะไร'; end if;
+  if p_id is null then
+    insert into bad_bills(bill_date, bill_no, sales, category, reason, by_name)
+    values (p_date, nullif(btrim(p_no), ''), left(btrim(p_sales), 120), left(btrim(p_cat), 80), nullif(btrim(p_reason), ''), nullif(btrim(p_by), ''))
+    returning id into v_id;
+  else
+    update bad_bills set bill_date = p_date, bill_no = nullif(btrim(p_no), ''), sales = left(btrim(p_sales), 120),
+      category = left(btrim(p_cat), 80), reason = nullif(btrim(p_reason), ''), updated_at = now()
+    where id = p_id returning id into v_id;
+    if v_id is null then raise exception 'ไม่พบรายการนี้'; end if;
+  end if;
+  return v_id;
+end $$;
+create or replace function public.bill_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  delete from bad_bills where id = p_id;
+end $$;
+create or replace function public.bill_img_add(p_bill bigint, p_data text)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint; v_n int;
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not exists (select 1 from bad_bills where id = p_bill) then raise exception 'ไม่พบรายการนี้'; end if;
+  select count(*) into v_n from bill_images where bill_id = p_bill;
+  if v_n >= 6 then raise exception 'ใส่รูปได้สูงสุด 6 รูปต่อรายการ'; end if;
+  if coalesce(p_data, '') !~ '^data:image/(jpeg|png|webp);base64,' then raise exception 'ไฟล์รูปไม่ถูกต้อง'; end if;
+  if length(p_data) > 1500000 then raise exception 'รูปใหญ่เกินไป'; end if;
+  insert into bill_images(bill_id, pos, data) values (p_bill, v_n, p_data) returning id into v_id;
+  return v_id;
+end $$;
+create or replace function public.bill_img_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  delete from bill_images where id = p_id;
+end $$;
+
+alter table public.bad_bills enable row level security;
+alter table public.bill_images enable row level security;
+drop policy if exists "read bad_bills" on public.bad_bills;
+create policy "read bad_bills" on public.bad_bills for select to authenticated using (is_issuer());
+drop policy if exists "read bill_images" on public.bill_images;
+create policy "read bill_images" on public.bill_images for select to authenticated using (is_issuer());
+revoke all on public.bad_bills, public.bill_images from anon, authenticated;
+grant select on public.bad_bills, public.bill_images to authenticated;
+revoke all on function public.bill_cats() from public, anon;
+revoke all on function public.bill_cats_set(jsonb) from public, anon;
+revoke all on function public.bill_save(bigint,date,text,text,text,text,text) from public, anon;
+revoke all on function public.bill_delete(bigint) from public, anon;
+revoke all on function public.bill_img_add(bigint,text) from public, anon;
+revoke all on function public.bill_img_delete(bigint) from public, anon;
+grant execute on function public.bill_cats() to authenticated;
+grant execute on function public.bill_cats_set(jsonb) to authenticated;
+grant execute on function public.bill_save(bigint,date,text,text,text,text,text) to authenticated;
+grant execute on function public.bill_delete(bigint) to authenticated;
+grant execute on function public.bill_img_add(bigint,text) to authenticated;
+grant execute on function public.bill_img_delete(bigint) to authenticated;
 
 notify pgrst, 'reload schema';
