@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.3.0';
+const APP_VER = '5.3.2';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -1276,7 +1276,7 @@ function actRowsHtml() {
   return `<div class="act-tbl">${[...groups].sort((a, b) => a[0].localeCompare(b[0], 'th')).map(([m, arr]) => `
     <div class="act-gh"><b>${esc(m)}</b><span>${arr.length} เครื่อง</span></div>
     ${arr.map(a => { const sel = state.actSel, ok = canEditAct(a), tag = sel && ok ? 'label' : 'div';
-      return `<${tag} class="act-tr${sel ? ' selmode' : ''}${sel?.has(a.id) ? ' picked' : ''}">${sel ? (ok ? `<input type="checkbox" class="actck" data-id="${a.id}" ${sel.has(a.id) ? 'checked' : ''}>` : '<i></i>') : '<span class="ok-dot" title="Activated">✓</span>'}<span class="imei-box"><span class="code imei">${esc(a.imei)}</span><span class="clr">🎨 ${esc(a.color)}</span>${a.checked_by ? `<span class="chk-tag" title="ตรวจสอบแล้ว ${dt(a.checked_at)}">☑ ตรวจแล้ว · ${esc(a.checked_by)}</span>` : ''}</span>
+      return `<${tag} class="act-tr${sel ? ' selmode' : ''}${sel?.has(a.id) ? ' picked' : ''}">${sel ? (ok ? `<input type="checkbox" class="actck" data-id="${a.id}" ${sel.has(a.id) ? 'checked' : ''}>` : '<i></i>') : '<span class="ok-dot" title="Activated">✓</span>'}<span class="imei-box"><span class="code imei">${esc(a.imei)}</span><span class="clr">🎨 ${esc(a.color)}</span>${a.checked_by ? `<span class="chk-tag" title="ยืนยันการ Act ${dt(a.checked_at)}">☑ ยืนยัน Act แล้ว · ${esc(a.checked_by)}</span>` : ''}</span>
       <span class="when">${dt(a.activated_at)}${a.by_name ? `<br>${esc(a.by_name)}` : ''}</span>
       ${!sel && ok ? `<span class="act-btns"><button class="ghost" data-act="actEdit" data-id="${a.id}" aria-label="แก้ไข">✎</button><button class="ghost del" data-act="actDel" data-id="${a.id}" data-imei="${esc(a.imei)}" aria-label="ลบ">✕</button></span>` : '<i></i>'}</${tag}>`; }).join('')}`).join('')}</div>`
     + (list.length > 1000 ? `<p class="muted center">แสดง 1,000 จาก ${num(list.length)} — ใช้ช่องค้นหาเพื่อกรอง</p>` : '');
@@ -1399,8 +1399,8 @@ function exportActs() {
   if (!list.length) return toast('ไม่มีรายการให้ส่งออก', true);
   const H = v => ({ v, s: 1 }), T = v => ({ v: v ?? '', s: 2 });
   const d = x => { const t = new Date(x); return t.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + t.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }); };
-  const head = [H('ลำดับ'), H('รุ่น'), H('IMEI'), H('วันที่ Activate'), H('สี'), H('สถานะ'), H('ผู้ลงข้อมูล'), H('ตรวจสอบ'), H('ผู้ตรวจสอบ'), H('วันที่ตรวจ'), ...(pub ? [] : [H('หมายเหตุ')])];
-  const rows = [head, ...list.map((a, i) => [{ v: list.length - i, s: 2, n: 1 }, T(a.model), { v: a.imei, s: 3 }, T(d(a.activated_at)), T(a.color), T('Activated'), T(a.by_name), T(a.checked_by ? '✓ ตรวจแล้ว' : ''), T(a.checked_by), T(a.checked_at ? d(a.checked_at) : ''), ...(pub ? [] : [T(a.note)])])];
+  const head = [H('ลำดับ'), H('รุ่น'), H('IMEI'), H('วันที่ Activate'), H('สี'), H('สถานะ'), H('ผู้ลงข้อมูล'), H('ยืนยัน Act'), H('ผู้ยืนยัน'), H('วันที่ยืนยัน'), ...(pub ? [] : [H('หมายเหตุ')])];
+  const rows = [head, ...list.map((a, i) => [{ v: list.length - i, s: 2, n: 1 }, T(a.model), { v: a.imei, s: 3 }, T(d(a.activated_at)), T(a.color), T('Activated'), T(a.by_name), T(a.checked_by ? '✓ ยืนยันแล้ว' : ''), T(a.checked_by), T(a.checked_at ? d(a.checked_at) : ''), ...(pub ? [] : [T(a.note)])])];
   const tag = [state.actM, q && 'ค้นหา-' + q].filter(Boolean).join('-').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
   const ln = pub && state.pub.name && state.pub.name !== 'ทุกยี่ห้อ' ? '-' + state.pub.name.replace(/[\\/:*?"<>|\s]+/g, '_') : '';
   downloadBlob(`Activate${ln}-${todayISO()}${tag ? '-' + tag : ''}.xlsx`, XL.workbook([{ name: 'Activate', widths: [8, 28, 20, 18, 14, 12, 18, 12, 18, 18, ...(pub ? [] : [26])], rows, freeze: true, filter: true }]));
@@ -1419,22 +1419,22 @@ async function loadPublic() {
   renderPublic();
   if (state.pub?.ok && !pubName()) setTimeout(() => pubNameDlg(), 300);
 }
-/* ชื่อผู้ตรวจสอบ: จำไว้ในเครื่องนี้ (กรอกครั้งแรกครั้งเดียว) */
+/* ชื่อผู้ยืนยันการ Act: จำไว้ในเครื่องนี้ (กรอกครั้งแรกครั้งเดียว) */
 const pubName = () => { try { return localStorage.getItem('pubChecker') || ''; } catch { return state.pubNameMem || ''; } };
 const setPubName = v => { state.pubNameMem = v; try { localStorage.setItem('pubChecker', v); } catch { } };
 function pubNameDlg(pend) {
-  showDialog(`<h2>ชื่อผู้ตรวจสอบ</h2><p class="hint">ใส่ครั้งเดียว ระบบจะจำไว้ในเครื่องนี้ และแสดงชื่อนี้ในรายการที่คุณติ๊ก “ตรวจสอบแล้ว”</p>
+  showDialog(`<h2>ชื่อผู้ยืนยันการ Act</h2><p class="hint">ใส่ครั้งเดียว ระบบจะจำไว้ในเครื่องนี้ และแสดงชื่อนี้ในรายการที่คุณติ๊ก “ยืนยันการ Act”</p>
     <label>ชื่อ<input id="pubNm" maxlength="60" value="${esc(pubName())}" placeholder="เช่น สมหญิง (ร้านสาขาบางนา)" autocomplete="name"></label>
     <div class="row" style="margin:12px 0 0"><button data-act="closeDlg">${pubName() ? 'ยกเลิก' : 'ดูอย่างเดียว'}</button><button class="primary" data-act="pubNameSave" ${pend ? `data-id="${pend}"` : ''}>บันทึกชื่อ</button></div>`);
   setTimeout(() => $('#pubNm')?.focus(), 50);
 }
 const pubFHtml = () => { const all = state.acts.length, ok = state.acts.filter(a => a.checked_by).length;
-  return [['', 'ทั้งหมด', all], ['no', 'ยังไม่ตรวจ', all - ok], ['ok', 'ตรวจแล้ว', ok]].map(([k, t, n]) => `<button class="rchip ${(state.pubF || '') === k ? 'on' : ''}" data-act="pubF" data-f="${k}">${t} ${num(n)}</button>`).join(''); };
+  return [['', 'ทั้งหมด', all], ['no', 'ยังไม่ยืนยัน', all - ok], ['ok', 'ยืนยันแล้ว', ok]].map(([k, t, n]) => `<button class="rchip ${(state.pubF || '') === k ? 'on' : ''}" data-act="pubF" data-f="${k}">${t} ${num(n)}</button>`).join(''); };
 async function pubCheck(id) {
   const a = state.acts.find(x => x.id === +id); if (!a) return;
   const name = pubName(); if (!name) return pubNameDlg(id);
   const on = !a.checked_by;
-  if (!on && a.checked_by !== name && !confirm(`รายการนี้ ${a.checked_by} ตรวจไว้แล้ว — ยกเลิกการตรวจ?`)) return;
+  if (!on && a.checked_by !== name && !confirm(`รายการนี้ ${a.checked_by} ยืนยันการ Act ไว้แล้ว — ยกเลิกการยืนยัน?`)) return;
   const old = [a.checked_by, a.checked_at]; a.checked_by = on ? name : null; a.checked_at = on ? new Date().toISOString() : null; renderActs();
   try {
     const { data, error } = await sb.rpc('act_public_check', { p_token: shareToken, p_id: a.id, p_checked: on, p_name: name });
@@ -1446,11 +1446,10 @@ function renderPublic() {
   const p = state.pub;
   $('#app').innerHTML = !p ? '<p class="muted center" style="margin-top:40px">กำลังโหลด...</p>'
     : !p.ok ? `<div class="empty" style="margin-top:24px"><i>🔒</i><b>ลิงก์นี้ปิดใช้งานแล้ว หรือไม่ถูกต้อง</b><span>${p.err ? esc(p.err) : 'ขอลิงก์ใหม่จากผู้ดูแล'}</span></div>`
-    : `<div class="news-hero"><img class="hero-mk" src="lemonit-icon.png" alt="Lemon iT"><div style="flex:1;position:relative;z-index:1"><small>${ORG ? esc(ORG) + ' · ' : ''}ดู + ติ๊กตรวจสอบ</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
+    : `<div class="news-hero"><img class="hero-mk" src="lemonit-icon.png" alt="Lemon iT"><div style="flex:1;position:relative;z-index:1"><small>${ORG ? esc(ORG) + ' · ' : ''}ดู + ติ๊กยืนยันการ Act</small><b>สถานะ Activate${p.name && p.name !== 'ทุกยี่ห้อ' ? ' · ' + esc(p.name) : ''}</b><small style="color:#d9d3cc;letter-spacing:0">อัปเดต ${fmt(p.at)}</small></div><button class="pub-ref" data-act="pubRefresh" aria-label="โหลดใหม่">🔄</button></div>
       <div class="stats" id="actCount">${actStatsHtml()}</div>
-      <section class="card"><h2>แยกตามรุ่น</h2><div id="actSum">${actSummaryHtml()}</div></section>
       <section class="card" style="padding:14px 12px"><h2>รายการ IMEI</h2>
-        <div class="chk-me">${pubName() ? `ผู้ตรวจสอบ: <b>${esc(pubName())}</b>` : 'ยังไม่ได้ใส่ชื่อผู้ตรวจสอบ'}<button class="ghost" data-act="pubNameDlg">${pubName() ? '✎ เปลี่ยนชื่อ' : '＋ ใส่ชื่อ'}</button></div>
+        <div class="chk-me">${pubName() ? `ผู้ยืนยัน: <b>${esc(pubName())}</b>` : 'ยังไม่ได้ใส่ชื่อผู้ยืนยัน'}<button class="ghost" data-act="pubNameDlg">${pubName() ? '✎ เปลี่ยนชื่อ' : '＋ ใส่ชื่อ'}</button></div>
         <div class="rchips" id="pubF" style="margin:0 0 10px">${pubFHtml()}</div>
         <div class="row" style="margin:0 0 10px;flex-wrap:nowrap"><input data-bind="actQ" placeholder="🔍 ค้นหา รุ่น / IMEI / สี / ผู้ลงข้อมูล" value="${esc(state.actQ)}" style="margin:0;flex:1"><button data-act="actExport" style="flex:0 0 auto">⬇️ Excel</button></div>
         <div id="actList">${pubRowsHtml()}</div></section>`;
@@ -1465,9 +1464,9 @@ function pubRowsHtml() {
   if (!list.length) return '<p class="muted center" style="margin:6px 0">ไม่พบรายการ</p>';
   const shown = list.slice(0, 2000);
   return `<p class="hint" style="margin:0 0 6px">${num(list.length)} รายการ${state.actM ? ` · รุ่น ${esc(state.actM)}` : ''} · ใหม่สุดอยู่บน</p>
-  <div class="pub-wrap"><table class="pub-tbl"><thead><tr><th>#</th><th class="ck">ตรวจ</th><th>รุ่น</th><th>IMEI</th><th>วันที่</th><th>สี</th><th>สถานะ</th><th>ผู้ลงข้อมูล</th></tr></thead><tbody>
-  ${shown.map((a, i) => `<tr class="${a.checked_by ? 'chk' : ''}"><td class="n">${list.length - i}</td><td class="ck"><button class="ckb ${a.checked_by ? 'on' : ''}" data-act="pubCheck" data-id="${a.id}" aria-pressed="${!!a.checked_by}" aria-label="${a.checked_by ? 'ตรวจสอบแล้ว โดย ' + esc(a.checked_by) : 'ติ๊กว่าตรวจสอบแล้ว'}">${a.checked_by ? '✓' : ''}</button>${a.checked_by ? `<small>${esc(a.checked_by)}<br>${new Date(a.checked_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit' })}</small>` : ''}</td><td>${esc(a.model)}</td><td class="code">${esc(a.imei)}</td><td class="dt">${new Date(a.activated_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' })}<small>${new Date(a.activated_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}</small></td><td>${esc(a.color)}</td><td><span class="st">✓<span class="st-t"> Activated</span></span></td><td>${esc(a.by_name || '-')}</td></tr>`).join('')}
-  </tbody></table></div>${list.length > shown.length ? `<p class="hint center">แสดง ${num(shown.length)} รายการล่าสุด — ค้นหาหรือโหลด Excel เพื่อดูทั้งหมด</p>` : ''}`;
+  <div class="pub-wrap"><table class="pub-tbl"><thead><tr><th>#</th><th class="ck">ยืนยัน<br>Act</th><th>รุ่น</th><th>IMEI</th><th>วันที่</th><th>สี</th><th>สถานะ</th><th>ผู้ลงข้อมูล</th></tr></thead><tbody>
+  ${shown.map((a, i) => `<tr class="${a.checked_by ? 'chk' : ''}"><td class="n">${list.length - i}</td><td class="ck"><button class="ckb ${a.checked_by ? 'on' : ''}" data-act="pubCheck" data-id="${a.id}" aria-pressed="${!!a.checked_by}" aria-label="${a.checked_by ? 'ยืนยันการ Act แล้ว โดย ' + esc(a.checked_by) : 'ติ๊กเพื่อยืนยันการ Act'}">${a.checked_by ? '✓' : ''}</button>${a.checked_by ? `<small>${esc(a.checked_by)}<br>${new Date(a.checked_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit' })}</small>` : ''}</td><td>${esc(a.model)}</td><td class="code">${esc(a.imei)}</td><td class="dt">${new Date(a.activated_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' })}<small>${new Date(a.activated_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}</small></td><td>${esc(a.color)}</td><td><span class="st">✓<span class="st-t"> Activated</span></span></td><td>${esc(a.by_name || '-')}</td></tr>`).join('')}
+  </tbody></table></div><p class="pub-swipe">เลื่อนตารางไปทางซ้ายเพื่อดู สี · สถานะ · ผู้ลงข้อมูล →</p>${list.length > shown.length ? `<p class="hint center">แสดง ${num(shown.length)} รายการล่าสุด — ค้นหาหรือโหลด Excel เพื่อดูทั้งหมด</p>` : ''}`;
 }
 
 /* ประวัติเอกสาร */
@@ -2465,7 +2464,7 @@ const actions = {
   pubF: d => { state.pubF = d.f; renderActs(); },
   pubNameDlg: () => pubNameDlg(),
   pubNameSave: d => { const v = ($('#pubNm')?.value || '').trim().slice(0, 60); if (!v) return toast('กรุณาใส่ชื่อ', true);
-    setPubName(v); dlg().close(); renderPublic(); toast('บันทึกชื่อแล้ว — ติ๊กตรวจสอบได้เลย'); if (d.id) pubCheck(d.id); },
+    setPubName(v); dlg().close(); renderPublic(); toast('บันทึกชื่อแล้ว — ติ๊กยืนยันการ Act ได้เลย'); if (d.id) pubCheck(d.id); },
   billImgRm: d => { const r = state.billDraft; if (!r) return;
     if (d.k[0] === 'k') { const id = +d.k.slice(1); r.keep = r.keep.filter(x => x.id !== id); r.del.push(id); } else r.add.splice(+d.k.slice(1), 1);
     $('#billImgEd').innerHTML = billImgEdHtml(); },

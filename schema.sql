@@ -843,8 +843,8 @@ begin
                      order by activated_at desc, id desc) from activations where act_share_match(model, sh.keywords)), '[]'::jsonb));
 end $$;
 
--- v5.3 ติ๊ก “ตรวจสอบแล้ว” จากหน้าลิงก์แชร์ — ไม่ต้องล็อกอิน แต่ต้องมีรหัสลิงก์ที่เปิดอยู่
--- และแก้ได้แค่ช่องตรวจสอบของรายการที่อยู่ในลิงก์นั้นเท่านั้น (แก้ข้อมูลอื่นไม่ได้)
+-- v5.3 ติ๊ก “ยืนยันการ Act” จากหน้าลิงก์แชร์ — ไม่ต้องล็อกอิน แต่ต้องมีรหัสลิงก์ที่เปิดอยู่
+-- และแก้ได้แค่ช่องยืนยันของรายการที่อยู่ในลิงก์นั้นเท่านั้น (แก้ข้อมูลอื่นไม่ได้)
 create or replace function public.act_public_check(p_token text, p_id bigint, p_checked boolean, p_name text)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare sh act_shares%rowtype; a activations%rowtype; v_name text := left(btrim(coalesce(p_name, '')), 60);
@@ -854,7 +854,7 @@ begin
   if not found then raise exception 'ลิงก์นี้ปิดใช้งานแล้ว หรือไม่ถูกต้อง'; end if;
   select * into a from activations where id = p_id for update;
   if not found or not act_share_match(a.model, sh.keywords) then raise exception 'ไม่พบรายการนี้ในลิงก์'; end if;
-  if v_name = '' then raise exception 'กรุณาใส่ชื่อผู้ตรวจสอบ'; end if;
+  if v_name = '' then raise exception 'กรุณาใส่ชื่อผู้ยืนยันการ Act'; end if;
   if coalesce(p_checked, false) then
     update activations set checked_by = v_name, checked_at = now() where id = p_id;
   else
