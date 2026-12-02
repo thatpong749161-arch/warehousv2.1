@@ -639,6 +639,8 @@ create table if not exists public.activations (
   by_name      text not null default '',
   created_by   uuid default auth.uid()
 );
+alter table public.activations add column if not exists checked_by text;
+alter table public.activations add column if not exists checked_at timestamptz;
 create index if not exists activations_time_idx on public.activations(activated_at desc);
 
 -- หารุ่นจาก IMEI (ในสต็อก / ที่ถูกเบิก) — ผู้เบิกเรียกได้ (เห็นแค่รุ่น ไม่เห็นข้อมูลอื่น)
@@ -836,8 +838,30 @@ begin
   select * into sh from act_shares where token = p_token and is_on;
   if not found then return jsonb_build_object('ok', false); end if;
   return jsonb_build_object('ok', true, 'at', now(), 'name', sh.name, 'items', coalesce((
-    select jsonb_agg(jsonb_build_object('imei', imei, 'model', model, 'color', color, 'activated_at', activated_at, 'status', status, 'by_name', by_name)
+    select jsonb_agg(jsonb_build_object('id', id, 'imei', imei, 'model', model, 'color', color, 'activated_at', activated_at, 'status', status, 'by_name', by_name,
+                                        'checked_by', checked_by, 'checked_at', checked_at)
                      order by activated_at desc, id desc) from activations where act_share_match(model, sh.keywords)), '[]'::jsonb));
+end $$;
+
+-- v5.3 ติ๊ก “ตรวจสอบแล้ว” จากหน้าลิงก์แชร์ — ไม่ต้องล็อกอิน แต่ต้องมีรหัสลิงก์ที่เปิดอยู่
+-- และแก้ได้แค่ช่องตรวจสอบของรายการที่อยู่ในลิงก์นั้นเท่านั้น (แก้ข้อมูลอื่นไม่ได้)
+create or replace function public.act_public_check(p_token text, p_id bigint, p_checked boolean, p_name text)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare sh act_shares%rowtype; a activations%rowtype; v_name text := left(btrim(coalesce(p_name, '')), 60);
+begin
+  if length(coalesce(p_token, '')) < 16 then raise exception 'ลิงก์ไม่ถูกต้อง'; end if;
+  select * into sh from act_shares where token = p_token and is_on;
+  if not found then raise exception 'ลิงก์นี้ปิดใช้งานแล้ว หรือไม่ถูกต้อง'; end if;
+  select * into a from activations where id = p_id for update;
+  if not found or not act_share_match(a.model, sh.keywords) then raise exception 'ไม่พบรายการนี้ในลิงก์'; end if;
+  if v_name = '' then raise exception 'กรุณาใส่ชื่อผู้ตรวจสอบ'; end if;
+  if coalesce(p_checked, false) then
+    update activations set checked_by = v_name, checked_at = now() where id = p_id;
+  else
+    update activations set checked_by = null, checked_at = null where id = p_id;
+  end if;
+  select * into a from activations where id = p_id;
+  return jsonb_build_object('checked_by', a.checked_by, 'checked_at', a.checked_at);
 end $$;
 
 -- ลบรายการ (บันทึกผิด): ผู้จ่ายเบิก หรือคนที่บันทึกเอง
@@ -1420,6 +1444,8 @@ grant execute on function public.act_set_access(text)                          t
 grant execute on function public.act_share_get()                               to authenticated;
 grant execute on function public.act_share_set(boolean,boolean)                to authenticated;
 grant execute on function public.act_public(text)                              to anon, authenticated;
+revoke all on function public.act_public_check(text,bigint,boolean,text) from public;
+grant execute on function public.act_public_check(text,bigint,boolean,text) to anon, authenticated;
 grant execute on function public.act_delete_many(bigint[])                     to authenticated;
 grant execute on function public.dev_edit(text,text,bigint,text)               to authenticated;
 grant execute on function public.dev_delete(text[],boolean,text)               to authenticated;

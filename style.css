@@ -657,3 +657,15 @@ dialog.imgdlg::backdrop{background:#0d0d0d}
 .zv-bar button{min-height:0;height:40px;min-width:46px;padding:0 10px;border:0;border-radius:99px;background:none;color:#fff;font-size:15px;box-shadow:none;font-variant-numeric:tabular-nums}
 .zv-bar button:active{background:rgba(255,255,255,.18)}
 .zv-hint{position:absolute;left:0;right:0;bottom:calc(8px + env(safe-area-inset-bottom));margin:0;text-align:center;font-size:11.5px;color:rgba(255,255,255,.6);pointer-events:none}
+
+/* ===== v5.3 ติ๊กตรวจสอบในลิงก์แชร์ ===== */
+.chk-me{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--yl-t);border-radius:12px;padding:8px 10px 8px 12px;margin:0 0 10px;font-size:13.5px}
+.chk-me button{flex:0 0 auto;width:auto;min-height:0;padding:6px 10px;font-size:13px}
+.pub-tbl th.ck,.pub-tbl td.ck{text-align:center;width:52px;white-space:normal}
+.pub-tbl td.ck small{display:block;font-size:10px;line-height:1.25;color:var(--grn);margin-top:3px;max-width:64px;overflow-wrap:anywhere}
+.ckb{width:30px;height:30px;min-height:0;padding:0;border-radius:8px;border:2px solid #c9c3bb;background:#fff;box-shadow:none;font-size:17px;font-weight:700;line-height:1;color:#fff}
+.ckb.on{background:var(--grn);border-color:var(--grn)}
+.ckb:focus-visible{outline:3px solid var(--or);outline-offset:2px}
+.pub-tbl tbody tr.chk{background:#f1f8f2!important}
+.chk-tag{display:inline-block;margin-top:3px;font-size:11.5px;color:var(--grn);font-weight:500}
+@media (max-width:480px){.pub-tbl th.ck,.pub-tbl td.ck{width:44px;padding-left:6px!important;padding-right:2px!important}}
