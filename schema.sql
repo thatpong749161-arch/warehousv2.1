@@ -203,6 +203,10 @@ begin
   end if;
 end $$;
 
+-- v5.1 Activate ผูกกับสิทธิ์จ่าย (ทำทุกครั้ง ปลอดภัย) · ทุกคนที่มีสิทธิ์จ่ายเห็น Activate ของทุกคน
+update public.profiles set can_act = can_issue where can_act is distinct from can_issue;
+update public.app_settings set value = '"all"' where key = 'act_access' and value #>> '{}' <> 'all';
+
 -- ผู้ใช้ใหม่ = ผู้เบิก (ยกเว้นคนแรกของระบบที่ยังไม่มีผู้จ่ายเบิกเลย → เป็นผู้จ่ายเบิก)
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path = public as $$
@@ -238,9 +242,10 @@ create or replace function public.can_request()
 returns boolean language sql stable security definer set search_path = public as $$
   select coalesce((select can_request from profiles where user_id = auth.uid()), false)
 $$;
+-- v5.1 บันทึก Activate = เฉพาะคนที่มีสิทธิ์ “จ่าย” (ไม่มีตัวเลือกแยกแล้ว)
 create or replace function public.can_act()
 returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce((select can_act from profiles where user_id = auth.uid()), false)
+  select coalesce((select can_issue from profiles where user_id = auth.uid()), false)
 $$;
 create or replace function public.can_actview()
 returns boolean language sql stable security definer set search_path = public as $$
@@ -249,7 +254,7 @@ $$;
 -- แก้/ลบ Activate ของคนอื่นได้: ผู้ดูแล หรือ คนที่มีทั้งสิทธิ์ Activate + จ่าย
 create or replace function public.act_editor()
 returns boolean language sql stable security definer set search_path = public as $$
-  select coalesce((select is_admin or (can_act and can_issue) from profiles where user_id = auth.uid()), false)
+  select coalesce((select is_admin or can_issue from profiles where user_id = auth.uid()), false)
 $$;
 
 -- แก้ชื่อ/แผนกของตัวเอง
@@ -285,7 +290,7 @@ returns void language plpgsql security definer set search_path = public as $$
 begin
   if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if p_user = auth.uid() and not coalesce(p_admin, false) then raise exception 'เอาสิทธิ์ผู้ดูแลระบบของตัวเองออกไม่ได้'; end if;
-  update profiles set can_request = coalesce(p_request, false), can_issue = coalesce(p_issue, false), can_act = coalesce(p_act, false),
+  update profiles set can_request = coalesce(p_request, false), can_issue = coalesce(p_issue, false), can_act = coalesce(p_issue, false),
     can_actview = coalesce(p_actview, false), is_admin = coalesce(p_admin, false),
     role = case when coalesce(p_issue, false) or coalesce(p_admin, false) then 'issuer' when coalesce(p_request, false) then 'requester' else 'viewer' end
   where user_id = p_user;
@@ -367,13 +372,13 @@ begin
     update profiles set role = v_role where user_id = v_id;
     if p_perms is not null then
       update profiles set can_request = coalesce((p_perms->>'request')::boolean, false), can_issue = coalesce((p_perms->>'issue')::boolean, false),
-        can_act = coalesce((p_perms->>'act')::boolean, false), can_actview = coalesce((p_perms->>'actview')::boolean, false),
+        can_act = coalesce((p_perms->>'issue')::boolean, false), can_actview = coalesce((p_perms->>'actview')::boolean, false),
         is_admin = coalesce((p_perms->>'admin')::boolean, false) where user_id = v_id;
     else
-      update profiles set can_request = v_role <> 'viewer', can_issue = v_role = 'issuer', can_act = v_role <> 'viewer', can_actview = v_role = 'viewer', is_admin = v_role = 'issuer' where user_id = v_id;
+      update profiles set can_request = v_role <> 'viewer', can_issue = v_role = 'issuer', can_act = v_role = 'issuer', can_actview = v_role = 'viewer', is_admin = v_role = 'issuer' where user_id = v_id;
     end if;
   else
-    update profiles set can_request = true, can_act = coalesce((select value #>> '{}' from app_settings where key = 'act_access'), 'all') = 'all' where user_id = v_id;
+    update profiles set can_request = true, can_act = false where user_id = v_id;
   end if;
   return v_id;
 end $$;

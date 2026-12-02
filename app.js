@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.0.1';
+const APP_VER = '5.1.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -46,8 +46,8 @@ const state = {
 const P = () => state.perm || {};
 const isIssuer = () => !!P().issue;
 const isAdmin = () => !!P().admin;
-const actEditor = () => isAdmin() || (P().act && P().issue);
-const PERM_T = [['request', 'เบิก'], ['issue', 'จ่าย'], ['act', 'Activate'], ['actview', 'ดู Activate'], ['admin', 'ผู้ดูแล']];
+const actEditor = () => isAdmin() || !!P().issue;
+const PERM_T = [['request', 'เบิก'], ['issue', 'จ่าย (+Activate)'], ['actview', 'ดู Activate'], ['admin', 'ผู้ดูแล']];
 const roleLabel = () => isAdmin() ? 'ผู้ดูแล' : isIssuer() ? 'ผู้จ่ายเบิก' : P().request ? 'ผู้เบิก' : P().act ? 'Activate' : P().actview ? 'ผู้ดู Activate' : 'ไม่มีสิทธิ์'
 // v3.0 ของใช้ (เก้าอี้ บูธ ...) = models.kind 'item' · นับเป็นจำนวน ไม่มี IMEI
 const isItemM = id => state.modelMap.get(+id)?.kind === 'item';
@@ -66,7 +66,9 @@ const IC = {
   hist: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 8h6M9 12h6"/>',
   act: '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M9 12.2l2.1 2.1L15 10.4"/>',
   bill: '<path d="M6 2.5h12v19l-2.5-1.6L13 21.5l-2-1.6-2.5 1.6L6 19.9V2.5z"/><path d="M12 7.5v4.5M12 15.2v.3"/>',
-  news: '<path d="M3 10.5v3h2.5L12 18V6L5.5 10.5H3zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'
+  news: '<path d="M3 10.5v3h2.5L12 18V6L5.5 10.5H3zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>',
+  more: '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/>'
 };
 function navList() {
   const p = P(), n = [];
@@ -80,14 +82,25 @@ function navList() {
   return n;
 }
 const extraList = () => { const p = P(), e = ['settings']; if (p.request || p.issue) e.push('request'); if (p.issue) e.push('fulfill', 'receive', 'import'); if (p.act) e.push('actimp'); return e; };
-const allowed = v => navList().some(x => x[0] === v) || extraList().includes(v);
+// แถบล่างแสดงได้ไม่เกิน 5 ปุ่ม — ที่เหลือรวมไว้ใน “☰ เมนู”
+const MORE_D = { act: 'บันทึก / ดูเครื่องที่ Activate', bills: 'บิลไม่ถูกต้อง + Dashboard', news: 'ประกาศถึงทุกคน', history: 'เอกสารเบิก/จ่าย/คืนย้อนหลัง', settings: 'บัญชี · ผู้ใช้ · สิทธิ์', actimp: 'นำเข้ารายการ Activate จาก Excel', import: 'นำเข้าสต็อกจาก Excel' };
+const navSplit = () => { const n = navList(); return n.length <= 5 ? [n, []] : [n.slice(0, 4), n.slice(4)]; };
+function moreList() {
+  const m = navSplit()[1].slice(), p = P();
+  if (m.length) { if (p.act) m.push(['actimp', 'นำเข้า Activate', 'ret']); m.push(['settings', 'ตั้งค่า', 'gear']); }
+  return m;
+}
+const allowed = v => v === 'more' ? moreList().length > 0 : navList().some(x => x[0] === v) || extraList().includes(v);
 const fixView = () => { if (!allowed(state.view)) state.view = navList()[0][0]; };
 
 function renderNav() {
   const pend = state.reqs.filter(r => r.status === 'PENDING').length;
   const badge = { requests: pend, out: state.open.length, news: annUnseen() };
   const on = v => state.view === v || (v === 'requests' && state.view === 'fulfill') || (v === 'stock' && /^(receive|import)$/.test(state.view));
-  $('#nav').innerHTML = state.session ? navList().map(([v, t, i]) => `<button data-view="${v}" class="${on(v) ? 'on' : ''}" data-n="${badge[v] || ''}"><svg viewBox="0 0 24 24">${IC[i]}</svg><span>${t}</span></button>`).join('') : '';
+  const [main, more] = navSplit(), inMore = more.some(([v]) => on(v)) || (more.length && /^(more|settings|actimp)$/.test(state.view));
+  const mb = more.reduce((n, [v]) => n + (badge[v] || 0), 0);
+  $('#nav').innerHTML = state.session ? main.map(([v, t, i]) => `<button data-view="${v}" class="${on(v) ? 'on' : ''}" data-n="${badge[v] || ''}"><svg viewBox="0 0 24 24">${IC[i]}</svg><span>${t}</span></button>`).join('')
+    + (more.length ? `<button data-view="more" class="${inMore ? 'on' : ''}" data-n="${mb || ''}"><svg viewBox="0 0 24 24">${IC.more}</svg><span>${inMore && state.view !== 'more' ? esc((more.find(([v]) => on(v)) || [, state.view === 'settings' ? 'ตั้งค่า' : 'เมนู'])[1]) : 'เมนู'}</span></button>` : '') : '';
   renderTicker();
   const rb = $('#role'); if (rb) { rb.hidden = !state.session; rb.textContent = roleLabel(); rb.className = 'badge' + (isIssuer() || isAdmin() ? ' warn' : ''); }
 }
@@ -288,7 +301,7 @@ async function loadAppConfig() {
 async function loadRole() {
   const { data, error } = await sb.from('profiles').select('role,name,dept,username,can_request,can_issue,can_act,can_actview,is_admin').eq('user_id', state.session.user.id).maybeSingle();
   if (error) throw error;
-  state.perm = { request: !!data?.can_request, issue: !!data?.can_issue, act: !!data?.can_act, actview: !!data?.can_actview, admin: !!data?.is_admin };
+  state.perm = { request: !!data?.can_request, issue: !!data?.can_issue, act: !!data?.can_issue, actview: !!data?.can_actview, admin: !!data?.is_admin };
   state.role = state.perm.issue ? 'issuer' : state.perm.request ? 'requester' : 'viewer';
   state.me = { name: data?.name || '', dept: data?.dept || '', username: data?.username || showId(state.session.user.email) };
 }
@@ -1284,10 +1297,8 @@ function actStatsHtml() {
 const shareUrl = t => `${location.origin}${location.pathname.replace(/index\.html$/, '')}?share=${t}`;
 const kwMatch = (model, kw) => !kw?.length || kw.some(k => k.trim() && String(model || '').toLowerCase().includes(k.trim().toLowerCase()));
 function actAdminHtml() {
-  const A = [['all', 'เห็นรายการของทุกคน'], ['own', 'เห็นเฉพาะที่ตัวเองบันทึก']], L = state.actShares;
-  return `<p class="hint" style="margin-top:10px">คนที่มีสิทธิ์ “Activate” เห็นรายการแบบไหน (ใครเห็นเมนูนี้ ตั้งที่ ⚙️ ตั้งค่า → สิทธิ์ผู้ใช้ · ผู้ดูแล / “ดู Activate” เห็นทั้งหมดเสมอ)</p>
-    <div class="seg">${A.map(([k, t]) => `<button data-act="actAccess" data-m="${k}" class="${state.actAccess === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-    <p class="hint" style="margin-top:14px">ลิงก์ดูตาราง Activate <b>โดยไม่ต้องล็อกอิน</b> — สร้างได้หลายลิงก์ แยกตามยี่ห้อ · ใครมีลิงก์ก็เปิดดูได้ (ดูอย่างเดียว) จนกว่าจะปิด / สร้างรหัสใหม่ / ลบ</p>
+  const L = state.actShares;
+  return `<p class="hint" style="margin-top:10px">ลิงก์ดูตาราง Activate <b>โดยไม่ต้องล็อกอิน</b> — สร้างได้หลายลิงก์ แยกตามยี่ห้อ · ใครมีลิงก์ก็เปิดดูได้ (ดูอย่างเดียว) จนกว่าจะปิด / สร้างรหัสใหม่ / ลบ</p>
     ${L == null ? '<p class="muted">กำลังโหลด...</p>' : L.map(x => `<div class="sh-card ${x.on ? '' : 'off'}">
       <div class="sh-top"><b>🔗 ${esc(x.name)}</b><span class="badge ${x.on ? 'ok' : ''}">${x.on ? 'เปิดอยู่' : 'ปิด'}</span></div>
       <small class="muted">${x.keywords.length ? 'รุ่นที่มีคำว่า: ' + x.keywords.map(k => `<span class="kw">${esc(k)}</span>`).join(' ') : 'ทุกยี่ห้อ'} · ${num(x.count)} เครื่อง</small>
@@ -1469,7 +1480,7 @@ function viewSettings() {
     <button class="primary big" data-act="addUser">＋ เพิ่มผู้ใช้</button>
     <label class="chk" style="margin:12px 0 0"><input type="checkbox" id="allowSignup" ${state.signupOpen ? 'checked' : ''}> ให้ผู้ใช้กด “สมัครใช้งาน” เองได้ที่หน้าเข้าสู่ระบบ</label></section>
   <section class="card"><h2>สิทธิ์ผู้ใช้</h2>
-    <small style="margin-bottom:8px">แตะเพื่อเปิด/ปิดสิทธิ์ (บันทึกทันที) · <b>เบิก</b> ขอเบิก · <b>จ่าย</b> จ่าย/รับคืน/สต็อก/บิลผิด · <b>Activate</b> บันทึก Activate · <b>ดู Activate</b> ดูทั้งหมดอย่างเดียว · <b>ผู้ดูแล</b> จัดการผู้ใช้/ตั้งค่า/ลิงก์แชร์ · คนที่สมัครเองได้ “เบิก”${state.actAccess === 'all' ? ' + Activate' : ''}</small>
+    <small style="margin-bottom:8px">แตะเพื่อเปิด/ปิดสิทธิ์ (บันทึกทันที) · <b>เบิก</b> ขอเบิก · <b>จ่าย</b> จ่าย/รับคืน/สต็อก/บิลผิด และบันทึก Activate · <b>ดู Activate</b> ดูรายการ Activate อย่างเดียว · <b>ผู้ดูแล</b> จัดการผู้ใช้/ตั้งค่า/ลิงก์แชร์ · คนที่สมัครเองได้ “เบิก”</small>
     <div id="users"><p class="muted">กำลังโหลด...</p></div></section>
   <section class="card"><h2>ข้อมูล</h2>
     <p class="muted">ข้อมูลเก็บบน Supabase ใช้ร่วมกันทุกเครื่อง/ทุกคน (ต้องออนไลน์)</p>
@@ -1732,7 +1743,12 @@ document.addEventListener('paste', e => {
   addDraftImgs(blobs);
 });
 
-const views = { bills: viewBills, act: viewAct, actimp: viewActImp, import: viewImport, receive: viewReceive, news: viewNews, request: viewRequest, requests: viewRequests, fulfill: viewFulfill, return: viewReturn, out: viewOut, stock: viewStock, history: viewHistory, settings: viewSettings };
+function viewMore() {
+  const badge = { news: annUnseen() };
+  return `<div class="more-grid">${moreList().map(([v, t, i]) => `<button class="more-tile" data-view="${v}">
+    <span class="mt-ic"><svg viewBox="0 0 24 24">${IC[i]}</svg>${badge[v] ? `<em>${badge[v]}</em>` : ''}</span><b>${t}</b><small>${MORE_D[v] || ''}</small></button>`).join('')}</div>`;
+}
+const views = { more: viewMore, bills: viewBills, act: viewAct, actimp: viewActImp, import: viewImport, receive: viewReceive, news: viewNews, request: viewRequest, requests: viewRequests, fulfill: viewFulfill, return: viewReturn, out: viewOut, stock: viewStock, history: viewHistory, settings: viewSettings };
 function render() {
   document.body.classList.toggle('noauth', !state.session);
   if (state.session) fixView();
@@ -2454,7 +2470,7 @@ const actions = {
   }),
   addUser: () => guarded(async () => {
     const id = $('#nuId').value.trim(), name = $('#nuName').value.trim(), pw = $('#nuPw').value;
-    const perms = Object.fromEntries([...document.querySelectorAll('[data-nup]')].map(x => [x.dataset.nup, x.checked]));
+    const perms = Object.fromEntries([...document.querySelectorAll('[data-nup]')].map(x => [x.dataset.nup, x.checked])); perms.act = !!perms.issue;
     if (!Object.values(perms).some(Boolean)) return toast('ติ๊กสิทธิ์อย่างน้อย 1 อย่าง', true);
     if (!ID_RE.test(id)) return toast('ID ต้องเป็นตัวอังกฤษ/ตัวเลข 3–30 ตัว', true);
     if (!name) return toast('กรุณาใส่ชื่อ', true);
@@ -2619,7 +2635,7 @@ function onBind(e) {
   if (t.dataset.perm && e.type === 'change') {
     const box = t.closest('[data-pu]'), uid = box.dataset.pu, v = k => !!box.querySelector(`[data-perm="${k}"]`)?.checked;
     guarded(async () => { try {
-      await rpc('set_perms', { p_user: uid, p_request: v('request'), p_issue: v('issue'), p_act: v('act'), p_actview: v('actview'), p_admin: v('admin') });
+      await rpc('set_perms', { p_user: uid, p_request: v('request'), p_issue: v('issue'), p_act: v('issue'), p_actview: v('actview'), p_admin: v('admin') });
       toast('บันทึกสิทธิ์แล้ว'); if (uid === state.session.user.id) { await loadRole(); render(); }
     } catch (err) { loadUsersInto(); throw err; } });
     return;

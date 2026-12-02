@@ -631,3 +631,13 @@ mark{background:var(--yl-t2);color:inherit;border-radius:3px;padding:0 1px}
 .bill footer{font-size:12px;color:var(--mut)}
 .bill-cats{display:flex;flex-wrap:wrap;gap:6px}
 button.ann-th.add{width:100%;height:auto;padding:0;box-shadow:none;min-height:0;font-family:inherit}
+
+/* ===== v5.1 เมนูรวม ===== */
+.more-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.more-tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:14px;border:1px solid var(--line);border-radius:var(--r);background:#fff;box-shadow:none;min-height:118px}
+.more-tile:hover{border-color:var(--or)}
+.mt-ic{position:relative;display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:var(--ink);margin-bottom:6px}
+.mt-ic svg{width:22px;height:22px;stroke:var(--or);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mt-ic em{position:absolute;top:-6px;right:-8px;min-width:18px;height:18px;border-radius:9px;background:var(--yl);color:var(--ink);font-size:10.5px;font-weight:700;font-style:normal;line-height:18px;text-align:center;padding:0 5px}
+.more-tile b{font-size:15px;font-weight:600;color:var(--ink)}
+.more-tile small{font-size:12px;color:var(--mut);line-height:1.4;font-weight:400}
