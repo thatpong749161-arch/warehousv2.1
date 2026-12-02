@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.1.0';
+const APP_VER = '5.2.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -75,7 +75,7 @@ function navList() {
   if (p.issue) n.push(['requests', 'คำขอ', 'list'], ['return', 'รับคืน', 'ret'], ['out', 'ค้างอยู่', 'dev'], ['stock', 'สต็อก', 'box']);
   else if (p.request) n.push(['request', 'ขอเบิก', 'req'], ['requests', 'คำขอของฉัน', 'list']);
   if (p.act || p.actview || p.admin) n.push(['act', 'Activate', 'act']);
-  if (p.issue) n.push(['bills', 'บิลผิด', 'bill']);
+  if (p.issue) n.push(['bills', 'บันทึกบิลผิด', 'bill']);
   if (p.request || p.issue) n.push(['news', 'ประกาศ', 'news']);
   if (p.issue) n.push(['history', 'ประวัติ', 'hist']);
   if (!n.length) n.push(['settings', 'ตั้งค่า', 'hist']);
@@ -83,7 +83,7 @@ function navList() {
 }
 const extraList = () => { const p = P(), e = ['settings']; if (p.request || p.issue) e.push('request'); if (p.issue) e.push('fulfill', 'receive', 'import'); if (p.act) e.push('actimp'); return e; };
 // แถบล่างแสดงได้ไม่เกิน 5 ปุ่ม — ที่เหลือรวมไว้ใน “☰ เมนู”
-const MORE_D = { act: 'บันทึก / ดูเครื่องที่ Activate', bills: 'บิลไม่ถูกต้อง + Dashboard', news: 'ประกาศถึงทุกคน', history: 'เอกสารเบิก/จ่าย/คืนย้อนหลัง', settings: 'บัญชี · ผู้ใช้ · สิทธิ์', actimp: 'นำเข้ารายการ Activate จาก Excel', import: 'นำเข้าสต็อกจาก Excel' };
+const MORE_D = { act: 'บันทึก / ดูเครื่องที่ Activate', bills: 'บิลผิด หลักฐานไม่ครบ', news: 'ประกาศถึงทุกคน', history: 'เอกสารเบิก/จ่าย/คืนย้อนหลัง', settings: 'บัญชี · ผู้ใช้ · สิทธิ์', actimp: 'นำเข้ารายการ Activate จาก Excel', import: 'นำเข้าสต็อกจาก Excel' };
 const navSplit = () => { const n = navList(); return n.length <= 5 ? [n, []] : [n.slice(0, 4), n.slice(4)]; };
 function moreList() {
   const m = navSplit()[1].slice(), p = P();
@@ -95,7 +95,7 @@ const fixView = () => { if (!allowed(state.view)) state.view = navList()[0][0]; 
 
 function renderNav() {
   const pend = state.reqs.filter(r => r.status === 'PENDING').length;
-  const badge = { requests: pend, out: state.open.length, news: annUnseen() };
+  const badge = { requests: pend, out: new Set([...state.open, ...state.iopen].map(l => l.person)).size, news: annUnseen() };
   const on = v => state.view === v || (v === 'requests' && state.view === 'fulfill') || (v === 'stock' && /^(receive|import)$/.test(state.view));
   const [main, more] = navSplit(), inMore = more.some(([v]) => on(v)) || (more.length && /^(more|settings|actimp)$/.test(state.view));
   const mb = more.reduce((n, [v]) => n + (badge[v] || 0), 0);
@@ -338,12 +338,13 @@ function shrinkImage(file, max = 1280, q = 0.8) {
     if (!/^image\//.test(file.type)) return rej(new Error('ไฟล์นี้ไม่ใช่รูป'));
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
-      const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
-      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
-      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      URL.revokeObjectURL(url);
-      let d = c.toDataURL('image/jpeg', q); if (d.length > 1400000) d = c.toDataURL('image/jpeg', 0.6);
-      res(d);
+      const draw = m => { const k = Math.min(1, m / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height); return c; };
+      let c = draw(max), d = c.toDataURL('image/jpeg', q);
+      if (d.length > 1400000) d = c.toDataURL('image/jpeg', 0.6);
+      for (let m = max; d.length > 1400000 && m > 800; ) { m = Math.round(m * 0.8); d = draw(m).toDataURL('image/jpeg', 0.7); } // รูปใหญ่มาก → ลดขนาดจนพอดีที่เก็บ
+      URL.revokeObjectURL(url); res(d);
     };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('เปิดรูปไม่ได้ (รองรับ JPG / PNG / WebP)')); };
     img.src = url;
@@ -1540,12 +1541,7 @@ function annImgsHtml(id) {
   const im = state.annImgs.get(id) || []; if (!im.length) return '';
   return `<div class="ann-imgs n${Math.min(im.length, 3)}">${im.map((r, i) => `<button class="ann-img" data-act="annImgView" data-a="${id}" data-i="${i}" aria-label="ดูรูปที่ ${i + 1}"><img src="${r.data}" alt="" loading="lazy">${i === 2 && im.length > 3 ? `<span>+${im.length - 3}</span>` : ''}</button>`).slice(0, 3).join('')}</div>`;
 }
-function annImgDlg(id, i) {
-  const im = state.annImgs.get(+id) || []; if (!im[i]) return;
-  showDialog(`<div class="imgv"><img src="${im[i].data}" alt="รูปที่ ${+i + 1}"></div>
-    ${im.length > 1 ? `<div class="row" style="margin:10px 0 0;align-items:center"><button data-act="annImgView" data-a="${id}" data-i="${(+i - 1 + im.length) % im.length}">‹ ก่อนหน้า</button><span class="center muted" style="flex:0 0 auto;padding:0 8px">${+i + 1} / ${im.length}</span><button data-act="annImgView" data-a="${id}" data-i="${(+i + 1) % im.length}">ถัดไป ›</button></div>` : ''}
-    <button class="big" data-act="closeDlg">ปิด</button>`);
-}
+function annImgDlg(id, i) { imgViewer(state.annImgs.get(+id) || [], +i, 'annImgView', 'a', id); }
 function annCardHtml(a) {
   const [ic, kt] = ANN_K[a.kind] || ANN_K.info, vis = annVisible(a);
   const body = esc(a.body).replace(/\n/g, '<br>');
@@ -1645,12 +1641,7 @@ function billCardHtml(b) {
     <div class="row" style="margin:10px 0 0"><button data-act="billEdit" data-id="${b.id}">✎ แก้ไข</button><button class="danger" data-act="billDel" data-id="${b.id}">🗑 ลบ</button></div>
   </article>`;
 }
-function billImgDlg(id, i) {
-  const im = state.billImgs.get(+id) || []; if (!im[i]) return;
-  showDialog(`<div class="imgv"><img src="${im[i].data}" alt="รูปที่ ${+i + 1}"></div>
-    ${im.length > 1 ? `<div class="row" style="margin:10px 0 0;align-items:center"><button data-act="billImgView" data-b="${id}" data-i="${(+i - 1 + im.length) % im.length}">‹ ก่อนหน้า</button><span class="center muted" style="flex:0 0 auto;padding:0 8px">${+i + 1} / ${im.length}</span><button data-act="billImgView" data-b="${id}" data-i="${(+i + 1) % im.length}">ถัดไป ›</button></div>` : ''}
-    <button class="big" data-act="closeDlg">ปิด</button>`);
-}
+function billImgDlg(id, i) { imgViewer(state.billImgs.get(+id) || [], +i, 'billImgView', 'b', id); }
 function billImgEdHtml() {
   const d = state.billDraft || { keep: [], add: [] }, all = [...d.keep.map(r => ({ src: r.data, k: 'k' + r.id })), ...d.add.map((src, i) => ({ src, k: 'n' + i }))];
   return `<div class="ann-thumbs">${all.map(x => `<div class="ann-th"><img src="${x.src}" alt=""><button class="ghost" data-act="billImgRm" data-k="${x.k}" aria-label="เอารูปออก">✕</button></div>`).join('')}
@@ -1709,7 +1700,7 @@ function viewBills() {
 
 /* ---------- วางรูปจากคลิปบอร์ด (ฟอร์มบิลผิด / ประกาศ) ---------- */
 function imgDraftCtx() {
-  if (state.view === 'bills' && state.billEdit && state.billDraft) return { r: state.billDraft, box: '#billImgEd', html: billImgEdHtml };
+  if (state.view === 'bills' && state.billEdit && state.billDraft) return { r: state.billDraft, box: '#billImgEd', html: billImgEdHtml, max: 2000 };
   if (state.view === 'news' && state.annEdit && state.annDraft) return { r: state.annDraft, box: '#annImgEd', html: annImgEdHtml };
   return null;
 }
@@ -1718,7 +1709,7 @@ async function addDraftImgs(blobs) {
   const room = 6 - c.r.keep.length - c.r.add.length;
   if (room <= 0) { toast('ใส่รูปได้สูงสุด 6 รูป', true); return 0; }
   let n = 0;
-  for (const b of blobs.slice(0, room)) { try { c.r.add.push(await shrinkImage(b)); n++; } catch (err) { toast(err.message, true); } const el = $(c.box); if (el) el.innerHTML = c.html(); }
+  for (const b of blobs.slice(0, room)) { try { c.r.add.push(await shrinkImage(b, c.max || 1280)); n++; } catch (err) { toast(err.message, true); } const el = $(c.box); if (el) el.innerHTML = c.html(); }
   if (blobs.length > room) toast(`ใส่ได้อีก ${room} รูป — ข้ามรูปที่เกิน`, true); else if (n) toast(`วางรูปแล้ว ${n} รูป`);
   return n;
 }
@@ -1851,7 +1842,60 @@ const doReturn = (missing, reason, sold) => guarded(async () => {
 
 /* ---------- dialogs ---------- */
 const dlg = () => $('#dlg');
-function showDialog(html) { const t = $('#toast'); if (t && dlg().contains(t)) document.body.appendChild(t); dlg().innerHTML = html; if (!dlg().open) dlg().showModal(); }
+function showDialog(html, cls = '') { const t = $('#toast'); if (t && dlg().contains(t)) document.body.appendChild(t); dlg().className = cls; dlg().innerHTML = html; if (!dlg().open) dlg().showModal(); }
+/* ตัวดูรูป: เต็มจอ · จีบนิ้ว/ดับเบิลแตะ/ล้อเมาส์ เพื่อซูม · ลากเพื่อเลื่อน · ปัดซ้าย-ขวาเปลี่ยนรูป · แตะพื้นที่ว่างเพื่อปิด */
+function imgViewer(list, i, act, key, id) {
+  const n = list.length; if (!list[i]) return;
+  const nav = d => `data-act="${act}" data-${key}="${id}" data-i="${(i + d + n) % n}"`;
+  showDialog(`<div class="zv" id="zv"><img id="zvImg" src="${list[i].data}" alt="รูปที่ ${i + 1}" draggable="false"></div>
+    <div class="zv-top"><span>${n > 1 ? `${i + 1} / ${n}` : ''}</span><button class="zv-x" data-act="closeDlg" aria-label="ปิด">✕</button></div>
+    ${n > 1 ? `<button class="zv-nav l" ${nav(-1)} aria-label="รูปก่อนหน้า">‹</button><button class="zv-nav r" ${nav(1)} aria-label="รูปถัดไป">›</button>` : ''}
+    <div class="zv-bar"><button data-zoom="-1" aria-label="ซูมออก">－</button><button data-zoom="0" id="zvPct">100%</button><button data-zoom="1" aria-label="ซูมเข้า">＋</button></div>
+    <p class="zv-hint">จีบนิ้วหรือแตะ 2 ครั้งเพื่อซูม · แตะพื้นที่ว่างเพื่อปิด</p>`, 'imgdlg');
+  const box = $('#zv'), img = $('#zvImg'), pct = $('#zvPct'), pts = new Map();
+  let sc = 1, tx = 0, ty = 0, st = null, moved = false, lastTap = 0, t0 = 0, downImg = false;
+  const clamp = () => {
+    sc = Math.min(6, Math.max(1, sc));
+    if (sc === 1) { tx = ty = 0; return; }
+    const r = box.getBoundingClientRect(), w = img.offsetWidth * sc, h = img.offsetHeight * sc;
+    const mx = Math.max(0, (w - r.width) / 2), my = Math.max(0, (h - r.height) / 2);
+    tx = Math.min(mx, Math.max(-mx, tx)); ty = Math.min(my, Math.max(-my, ty));
+  };
+  const apply = (anim) => { clamp(); img.style.transition = anim ? 'transform .2s' : 'none'; img.style.transform = `translate(${tx}px,${ty}px) scale(${sc})`; pct.textContent = Math.round(sc * 100) + '%'; box.classList.toggle('zoomed', sc > 1); };
+  const zoomAt = (ns, cx, cy, anim) => { const r = box.getBoundingClientRect(), ox = cx - r.left - r.width / 2, oy = cy - r.top - r.height / 2, k = Math.min(6, Math.max(1, ns)) / sc; tx = ox - (ox - tx) * k; ty = oy - (oy - ty) * k; sc *= k; apply(anim); };
+  const mid = () => { const [a, b] = [...pts.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) }; };
+  box.addEventListener('pointerdown', e => {
+    try { box.setPointerCapture(e.pointerId); } catch { } pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) { moved = false; t0 = Date.now(); downImg = e.target === img; st = { x: e.clientX, y: e.clientY, tx, ty }; }
+    if (pts.size === 2) { const m = mid(); st = { pinch: true, d: m.d, sc, x: m.x, y: m.y, tx, ty }; moved = true; }
+  });
+  box.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (st?.pinch && pts.size >= 2) {
+      const m = mid(); sc = st.sc; tx = st.tx + (m.x - st.x); ty = st.ty + (m.y - st.y); zoomAt(st.sc * m.d / st.d, m.x, m.y);
+    } else if (st && pts.size === 1) {
+      const dx = e.clientX - st.x, dy = e.clientY - st.y; if (Math.abs(dx) + Math.abs(dy) > 8) moved = true;
+      if (sc > 1) { tx = st.tx + dx; ty = st.ty + dy; apply(); }
+    }
+  });
+  const end = e => {
+    if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId);
+    if (pts.size === 1 && st?.pinch) { const [q] = pts.values(); st = { x: q.x, y: q.y, tx, ty }; return; }
+    if (pts.size) return;
+    const dx = e.clientX - (st?.x ?? e.clientX), dy = e.clientY - (st?.y ?? e.clientY);
+    if (st && !st.pinch && sc === 1 && n > 1 && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { st = null; return void imgViewer(list, (i + (dx < 0 ? 1 : -1) + n) % n, act, key, id); }
+    if (!moved && e.type === 'pointerup' && Date.now() - t0 < 400) {
+      const now = Date.now();
+      if (now - lastTap < 320) { lastTap = 0; zoomAt(sc > 1.05 ? 1 : 2.5, e.clientX, e.clientY, true); }
+      else { lastTap = now; const onImg = downImg; setTimeout(() => { if (lastTap === now && !onImg && sc === 1 && dlg().open) dlg().close(); }, 330); }
+    }
+    st = null;
+  };
+  box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+  box.addEventListener('wheel', e => { e.preventDefault(); zoomAt(sc * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
+  dlg().querySelectorAll('[data-zoom]').forEach(b => b.addEventListener('click', () => { const z = +b.dataset.zoom, r = box.getBoundingClientRect(); zoomAt(z ? sc * (z > 0 ? 1.6 : 1 / 1.6) : 1, r.left + r.width / 2, r.top + r.height / 2, true); }));
+  img.addEventListener('load', () => apply(), { once: true });
+}
 function showReq(no) {
   const r = state.reqs.find(x => x.req_no === no); if (!r) return;
   const iss = r.status === 'ISSUED', mine = r.created_by === state.session?.user?.id, no_ = esc(r.req_no);
@@ -2608,7 +2652,7 @@ function onBind(e) {
   if (t.id === 'billFiles' && e.type === 'change') {
     const r = state.billDraft; if (!r) return;
     const files = [...t.files].slice(0, 6 - r.keep.length - r.add.length); t.value = '';
-    (async () => { for (const f of files) { try { r.add.push(await shrinkImage(f)); } catch (err) { toast(err.message, true); } $('#billImgEd').innerHTML = billImgEdHtml(); } })();
+    (async () => { for (const f of files) { try { r.add.push(await shrinkImage(f, 2000)); } catch (err) { toast(err.message, true); } $('#billImgEd').innerHTML = billImgEdHtml(); } })();
     return;
   }
   if (t.id === 'anFiles' && e.type === 'change') {
