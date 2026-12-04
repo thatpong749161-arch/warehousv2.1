@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.5.0';
+const APP_VER = '5.6.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -1774,13 +1774,14 @@ const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a
 const canDebt = () => !!(P().debt || P().admin);
 
 async function loadDebt() {
-  const [c, i, p, l] = await Promise.all([
+  const [c, i, p, l, n] = await Promise.all([
     fetchAll((x, y) => sb.from('debt_customers').select('*').order('id').range(x, y)),
     fetchAll((x, y) => sb.from('debt_invoices').select('*').order('id').range(x, y)),
     fetchAll((x, y) => sb.from('debt_payments').select('*').order('pay_date', { ascending: false }).order('id', { ascending: false }).range(x, y)),
-    sb.rpc('debt_lists')]);
+    sb.rpc('debt_lists'),
+    fetchAll((x, y) => sb.from('debt_notes').select('*').order('created_at', { ascending: false }).order('id', { ascending: false }).range(x, y))]);
   if (l.error) throw l.error;
-  state.debt = { cust: c, inv: i, pay: p, lists: l.data || {} };
+  state.debt = { cust: c, inv: i, pay: p, lists: l.data || {}, notes: n };
   debtCalc();
 }
 // คำนวณยอดทั้งหมด ณ วันนี้ (เหมือนสูตรในไฟล์ Excel: คงเหลือ = ยอดหนี้ − รับชำระ/ลดหนี้ · เกินกำหนด = วันนี้ − วันครบกำหนด)
@@ -1799,7 +1800,8 @@ function debtCalc() {
     D.invById.set(i.id, i);
   });
   D.pay.forEach(p => { const i = D.invById.get(p.invoice_id); p.inv = i; p.cust = i?.cust; if (i && (!lastPay.get(i.customer_id) || p.pay_date > lastPay.get(i.customer_id))) lastPay.set(i.customer_id, p.pay_date); });
-  D.cust.forEach(c => { Object.assign(c, { bal: 0, credit: 0, overAmt: 0, maxDays: 0, openN: 0, invN: 0, nextDue: null, lastPay: lastPay.get(c.id) || null }); });
+  D.cust.forEach(c => { Object.assign(c, { bal: 0, credit: 0, overAmt: 0, maxDays: 0, openN: 0, invN: 0, nextDue: null, lastPay: lastPay.get(c.id) || null, notes: [] }); });
+  (D.notes || []).forEach(n => { const c = cById.get(n.customer_id); if (c) c.notes.push(n); });
   D.inv.forEach(i => {
     const c = i.cust; if (!c || i.state !== 'active') return; c.invN++;
     if (i.bal > 0.01) { c.bal += i.bal; c.openN++; if (i.over > 0) { c.overAmt += i.bal; c.maxDays = Math.max(c.maxDays, i.over); } if (i.due_date && (!c.nextDue || i.due_date < c.nextDue)) c.nextDue = i.due_date; }
@@ -1891,7 +1893,7 @@ function dColHtml() {
   const lv = d => d > 90 ? 4 : d > 60 ? 3 : d > 30 ? 2 : d > 0 ? 1 : 0;
   return `<div class="dkpis"><div class="kpi"><b>${num(list.length)}</b><span>ลูกค้าในคิวนี้</span></div><div class="kpi warn"><b>${baht(Math.round(list.reduce((a, x) => a + x.amt, 0)))}</b><span>ยอดในคิวนี้ (บาท)</span></div>
       <div class="kpi"><b>${baht(Math.round(soonAmt))}</b><span>ครบกำหนดใน 7 วัน</span></div><div class="kpi"><b>${num(unreach)}</b><span>ติดต่อไม่ได้</span></div>
-      <div class="kpi"><button class="sm" data-act="dMsgEdit" style="width:auto;margin:auto 0">✎ แก้ข้อความทวงถาม</button><span>ใช้กับปุ่ม 💬 ข้อความ</span></div></div>
+      <div class="kpi"><b>${num((D.notes || []).filter(n => new Date(n.created_at).toLocaleDateString('sv-SE') === todayISO()).length)}</b><span>โน้ตติดตามวันนี้</span></div></div>
     <section class="card dcard"><div class="dbar"><div class="rchips">${D_SEG.map(([k, l, f]) => `<button class="rchip ${seg === k ? 'on' : ''}" data-act="dSeg" data-k="${k}">${l} <b>${D.inv.filter(i => i.state === 'active' && f(i)).length}</b></button>`).join('')}</div></div>
       <div class="dbar" style="margin-top:8px"><input type="search" placeholder="ค้นหา ชื่อ / เบอร์ / เลขที่ใบ" data-bind="dQ" value="${esc(state.dQ || '')}" class="dq">
         <select data-dacct="1"><option value="">สถานะบัญชี: ทั้งหมด</option>${(D.lists.account || []).map(v => `<option ${state.dAcct === v ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>
@@ -1899,11 +1901,26 @@ function dColHtml() {
     ${list.length ? `<div class="dqueue">${show.map(x => { const c = x.c, top = x.invs[0];
       return `<article class="dq-card lv${lv(x.oldest)}"><div class="dq-main"><div class="dq-name"><button class="lnk" data-act="dCustOpen" data-id="${c.id}">${esc(c.name)}</button> <small class="muted">${esc(c.code || '')}</small></div>
         <div class="dq-tags">${[c.contact_status, c.account_status, c.contract_status, c.pay_status].filter(Boolean).map(t => `<span class="tag">${esc(t)}</span>`).join('')}</div>
-        <div class="dq-sub">${x.invs.length} ใบ: ${x.invs.slice(0, 3).map(i => `<span class="code">${esc(i.inv_no)}</span>${i.over ? ` <span class="dday">${i.over}</span>` : ''}`).join(' · ')}${x.invs.length > 3 ? ' …' : ''} · ${c.lastPay ? 'รับล่าสุด ' + dateTH(c.lastPay) : 'ยังไม่เคยรับชำระ'}${c.note ? ` · <span class="dq-note">${esc(c.note)}</span>` : ''}</div></div>
+        <div class="dq-sub">${x.invs.length} ใบ: ${x.invs.slice(0, 3).map(i => `<span class="code">${esc(i.inv_no)}</span>${i.over ? ` <span class="dday">${i.over}</span>` : ''}`).join(' · ')}${x.invs.length > 3 ? ' …' : ''} · ${c.lastPay ? 'รับล่าสุด ' + dateTH(c.lastPay) : 'ยังไม่เคยรับชำระ'}${c.note ? ` · <span class="dq-note">${esc(c.note)}</span>` : ''}</div>
+        ${c.notes[0] ? `<div class="dq-last" data-act="dNote" data-c="${c.id}">📝 <b>${dNoteWhen(c.notes[0].created_at)}</b> ${esc(c.notes[0].note)}${c.notes[0].by_name ? ` <small>— ${esc(c.notes[0].by_name)}</small>` : ''}${c.notes.length > 1 ? ` <small class="dq-more">+${c.notes.length - 1} โน้ต</small>` : ''}</div>` : ''}</div>
         <div class="dq-amt"><b>${baht(x.amt)}</b><small>${x.oldest ? `ค้างนานสุด ${x.oldest} วัน` : 'ยังไม่เกินกำหนด'}</small></div>
-        <div class="dq-act">${c.phone ? `<a class="btn sm" href="tel:${esc(String(c.phone).replace(/[^\d+]/g, ''))}">📞 โทร</a>` : ''}<button class="sm" data-act="dMsg" data-c="${c.id}">💬 ข้อความ</button><button class="sm primary" data-act="dPayNew" data-inv="${top.id}">＋ รับชำระ</button><button class="sm ghost" data-act="dDue" data-id="${top.id}" title="เลื่อนนัด">📅 นัด</button>
+        <div class="dq-act"><button class="sm" data-act="dNote" data-c="${c.id}">📝 โน้ต${c.notes.length ? ` <small>${c.notes.length}</small>` : ''}</button><button class="sm primary" data-act="dPayNew" data-inv="${top.id}">＋ รับชำระ</button><button class="sm ghost" data-act="dDue" data-id="${top.id}" title="เลื่อนนัด">📅 นัด</button>
           <select class="dsel" data-dcs="${c.id}" data-f="contact_status" title="การติดต่อ">${dOpts(D.lists.contact, c.contact_status, 'ติดต่อ…')}</select><select class="dsel" data-dcs="${c.id}" data-f="account_status" title="สถานะบัญชี">${dOpts(D.lists.account, c.account_status, 'บัญชี…')}</select></div></article>`; }).join('')}</div>
       ${list.length > show.length ? `<button class="big" data-act="dMore">แสดงเพิ่ม (${num(list.length - show.length)} ราย)</button>` : ''}` : '<div class="empty"><i>🎉</i><b>ไม่มีลูกค้าในคิวนี้</b></div>'}`;
+}
+const dNoteWhen = iso => { const d = new Date(iso), t = todayISO(), ds = d.toLocaleDateString('sv-SE'), hm = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+  return ds === t ? `วันนี้ ${hm}` : daysBetween(ds, t) === 1 ? `เมื่อวาน ${hm}` : `${dateTH(ds)} ${hm}`; };
+function dNoteDlg(cid) {
+  const c = dCust(cid); if (!c) return; const me = state.session?.user?.id;
+  showDialog(`<div class="ddlg"><div class="ddlg-h"><h2>📝 โน้ตติดตาม · ${esc(c.name)}</h2><button class="zv-x dk" data-act="closeDlg" aria-label="ปิด">✕</button></div>
+    <p class="hint" style="margin-top:0">คงเหลือ <b>${baht(c.bal)}</b> บาท${c.maxDays ? ` · ค้างนานสุด ${c.maxDays} วัน` : ''}${c.phone ? ` · ${telLink(c.phone)}` : ''}</p>
+    <label>บันทึกโน้ตใหม่<textarea id="dNoteTx" rows="3" maxlength="2000" style="font-family:var(--f);font-size:15px" placeholder="เช่น โทรแล้ว ลูกค้านัดโอนวันที่ 10 / ติดต่อไม่ได้ / ล็อคเครื่องแล้ว"></textarea></label>
+    <div class="dquick" style="margin:-4px 0 8px">${['โทรแล้ว ไม่รับสาย', 'ลูกค้านัดชำระ', 'ติดต่อไม่ได้', 'ล็อคเครื่องแล้ว', 'ส่งข้อความแล้ว'].map(t => `<button type="button" class="sm ghost" data-act="dNoteQuick" data-v="${t}">${t}</button>`).join('')}</div>
+    <div class="row" style="margin:0 0 14px"><button data-act="closeDlg">ปิด</button><button class="primary" data-act="dNoteSave" data-c="${c.id}">บันทึกโน้ต</button></div>
+    <h3 class="dsub" style="margin-top:4px">ประวัติโน้ต (${c.notes.length})</h3>
+    ${c.notes.length ? `<div class="dnotes">${c.notes.map(n => `<div class="dnote"><div><b>${dNoteWhen(n.created_at)}</b>${n.by_name ? ` · ${esc(n.by_name)}` : ''}</div><p>${esc(n.note).replace(/\n/g, '<br>')}</p>
+      ${n.created_by === me || isAdmin() ? `<button class="sm ghost" data-act="dNoteDel" data-id="${n.id}" data-c="${c.id}" title="ลบโน้ต">🗑</button>` : ''}</div>`).join('')}</div>` : '<p class="muted">ยังไม่มีโน้ต</p>'}</div>`, 'ddlgw sm');
+  setTimeout(() => $('#dNoteTx')?.focus(), 60);
 }
 function dMsgText(c) {
   const od = state.debt.inv.filter(i => i.customer_id === c.id && i.state === 'active' && i.bal > 0.01).sort((a, b) => b.over - a.over), over = od.filter(i => i.over > 0), use = over.length ? over : od.slice(0, 1);
@@ -2010,14 +2027,15 @@ function dPayRows() {
 }
 function dPayHtml() {
   const rows = dPayRows(), show = rows.slice(0, state.dShow || 200), m = state.dPM ?? todayISO().slice(0, 7);
-  const sum = rows.reduce((a, p) => a + Number(p.amount), 0), byM = new Map(); rows.forEach(p => byM.set(p.method || '-', (byM.get(p.method || '-') || 0) + Number(p.amount)));
+  const sum = rows.reduce((a, p) => a + Number(p.amount), 0), pen = rows.reduce((a, p) => a + Number(p.penalty || 0), 0), byM = new Map(); rows.forEach(p => byM.set(p.method || '-', (byM.get(p.method || '-') || 0) + Number(p.amount)));
   return `<section class="card dcard"><div class="dbar">
       <label class="dmon">เดือน<input type="month" data-bind="dPM" value="${m}"></label><button class="rchip ${m ? '' : 'on'}" data-act="dPMall">ทุกเดือน</button>
       <input type="search" placeholder="ค้นหา อ้างอิง / เลขที่ / ลูกค้า / หมายเหตุ" data-bind="dQ" value="${esc(state.dQ || '')}" class="dq"></div>
-    <p class="hint" style="margin:8px 0">${num(rows.length)} รายการ · รวม <b>${baht(sum)}</b> บาท ${[...byM].map(([k, v]) => `· ${esc(k)} ${baht(v)}`).join(' ')}</p>
-    <div class="dtw"><table class="dt"><thead><tr><th>วันที่รับ</th><th>อ้างอิง (สลิป)</th><th>เลขที่ใบ</th><th>ลูกค้า</th><th class="r">จำนวนเงิน</th><th>วิธีชำระ</th><th>ประเภท</th><th>หมายเหตุ</th><th>ผู้บันทึก</th><th></th></tr></thead><tbody>
+    <p class="hint" style="margin:8px 0" id="dPaySum">${num(rows.length)} รายการ · รวม <b>${baht(sum)}</b> บาท · ค่าปรับรวม <b>${baht(pen)}</b> บาท ${[...byM].map(([k, v]) => `· ${esc(k)} ${baht(v)}`).join(' ')} · <small>ช่องค่าปรับพิมพ์ได้เลย บันทึกเมื่อกด Enter หรือออกจากช่อง</small></p>
+    <div class="dtw"><table class="dt"><thead><tr><th>วันที่รับ</th><th>อ้างอิง (สลิป)</th><th>เลขที่ใบ</th><th>ลูกค้า</th><th class="r">จำนวนเงิน</th><th class="r">ค่าปรับ</th><th>วิธีชำระ</th><th>ประเภท</th><th>หมายเหตุ</th><th>ผู้บันทึก</th><th></th></tr></thead><tbody>
       ${show.map(p => `<tr><td>${dateTH(p.pay_date)}</td><td class="code sm">${esc(p.ref || '')}</td><td class="code">${esc(p.inv?.inv_no || '?')}</td>
         <td>${p.cust ? `<button class="lnk" data-act="dCustOpen" data-id="${p.cust.id}">${esc(p.cust.name)}</button>` : ''}</td><td class="r b">${baht(p.amount)}</td>
+        <td class="r"><input class="dpen" type="number" inputmode="decimal" min="0" step="1" data-dpen="${p.id}" value="${Number(p.penalty) ? Number(p.penalty) : ''}" placeholder="0" aria-label="ค่าปรับ"></td>
         <td>${esc(p.method || '')}</td><td>${D_KIND[p.kind] || p.kind}</td><td class="note" title="${esc(p.note || '')}">${esc(p.note || '')}</td><td class="muted">${esc(p.by_name || '')}</td>
         <td class="r nowrap"><button class="sm ghost" data-act="dPayEdit" data-id="${p.id}" title="แก้ไข">✎</button><button class="sm ghost" data-act="dPayDel" data-id="${p.id}" title="ลบ">🗑</button></td></tr>`).join('')}</tbody></table></div>
     ${rows.length > show.length ? `<button class="big" data-act="dMore">แสดงเพิ่ม (${num(rows.length - show.length)})</button>` : ''}
@@ -2032,6 +2050,7 @@ function dSetHtml() {
       <p class="hint">เลือกไฟล์ .xlsx “ระบบลูกหนี้และกระแสเงินสด” (แท็บ ลูกค้า · ลูกหนี้ · รับชำระ) หรือ Seed.gs · ระบบจะแสดงจำนวนก่อนยืนยัน<br>นำเข้าซ้ำได้: ลูกค้าเทียบตามชื่อ · ใบหนี้ตามเลขที่ · รับชำระที่ซ้ำ (อ้างอิง+วันที่+ใบ+ยอดเดียวกัน) จะข้าม</p>
       <label class="filebtn primary"><input type="file" id="dImpFile" accept=".xlsx,.gs,.json,.js,.txt" hidden>📂 เลือกไฟล์ Excel หรือ Seed.gs</label>
       <p class="hint" style="margin-top:8px">รองรับไฟล์ Seed.gs จากเว็บแอป Google Apps Script ด้วย (ข้อมูลชุดเดียวกัน)</p></section>
+    <section class="card dcard"><h3>ข้อความทวงถาม</h3><p class="hint">ใช้กับปุ่ม 💬 ข้อความ ในหน้าข้อมูลลูกค้า</p><button data-act="dMsgEdit">✎ แก้ข้อความทวงถาม</button></section>
     <section class="card dcard"><h3>ส่งออก</h3><p class="hint">ดาวน์โหลด Excel 3 แท็บ (ลูกค้า · ใบหนี้ · รับชำระ) พร้อมยอดคงเหลือ ณ วันนี้</p>
       <button data-act="dExport">⬇️ ส่งออก Excel ทั้งหมด</button></section>
     <section class="card dcard span2"><h3>รายการตัวเลือก</h3><p class="hint">หนึ่งบรรทัดต่อหนึ่งตัวเลือก · ลูกค้าที่ใช้ค่าที่ลบไปแล้วยังเก็บค่าเดิมไว้</p>
@@ -2052,7 +2071,7 @@ function dCustDlg(id) {
       ${D_LIST.map(([lk, k, l]) => `<label>${l}<select id="dc_${k}">${dOpts(D.lists[lk], c?.[k])}</select></label>`).join('')}
       <label>อีเมล<input id="dcEmail" value="${esc(c?.email || '')}" inputmode="email"></label>
       <label class="w2">หมายเหตุ<textarea id="dcNote" rows="2">${esc(c?.note || '')}</textarea></label></div>
-    <div class="row" style="margin:10px 0 0">${c && !inv.length ? `<button class="danger" data-act="dCustDel" data-id="${c.id}" style="flex:0 0 auto">🗑 ลบ</button>` : ''}${c ? `<button data-act="dCustPrint" data-id="${c.id}" style="flex:0 0 auto">🖨 พิมพ์รายงาน</button>${c.bal > 0.01 ? `<button data-act="dMsg" data-c="${c.id}" style="flex:0 0 auto">💬 ข้อความ</button>` : ''}` : ''}<button class="primary" data-act="dCustSave" data-id="${c?.id || ''}">บันทึกข้อมูลลูกค้า</button></div>
+    <div class="row" style="margin:10px 0 0">${c && !inv.length ? `<button class="danger" data-act="dCustDel" data-id="${c.id}" style="flex:0 0 auto">🗑 ลบ</button>` : ''}${c ? `<button data-act="dNote" data-c="${c.id}" style="flex:0 0 auto">📝 โน้ต (${c.notes.length})</button><button data-act="dCustPrint" data-id="${c.id}" style="flex:0 0 auto">🖨 พิมพ์รายงาน</button>${c.bal > 0.01 ? `<button data-act="dMsg" data-c="${c.id}" style="flex:0 0 auto">💬 ข้อความ</button>` : ''}` : ''}<button class="primary" data-act="dCustSave" data-id="${c?.id || ''}">บันทึกข้อมูลลูกค้า</button></div>
     ${c ? `<h3 class="dsub">ใบหนี้ (${inv.length}) <button class="sm" data-act="dInvNew" data-c="${c.id}">＋ ใบหนี้</button></h3>
       ${inv.length ? `<div class="dtw"><table class="dt"><thead><tr><th>เลขที่</th><th>วันที่</th><th class="r">ยอดหนี้</th><th class="r">รับแล้ว</th><th class="r">คงเหลือ</th><th>ครบกำหนด</th><th>สถานะ</th><th></th></tr></thead><tbody>
         ${inv.map(i => `<tr><td class="code">${esc(i.inv_no)}</td><td>${dateTH(i.inv_date)}</td><td class="r">${baht(i.amount)}</td><td class="r">${baht(i.paid)}</td><td class="r b">${i.state === 'active' ? baht(i.bal) : ''}</td>
@@ -2060,8 +2079,8 @@ function dCustDlg(id) {
           <td class="r nowrap">${i.bal > 0.01 ? `<button class="sm" data-act="dPayNew" data-inv="${i.id}">รับชำระ</button><button class="sm ghost" data-act="dDue" data-id="${i.id}" title="เลื่อนนัด">📅</button>` : ''}<button class="sm ghost" data-act="dInvEdit" data-id="${i.id}">✎</button></td></tr>
           ${i.note ? `<tr class="sub"><td colspan="8">📝 ${esc(i.note)}</td></tr>` : ''}`).join('')}</tbody></table></div>` : '<p class="muted">ยังไม่มีใบหนี้</p>'}
       <h3 class="dsub">ประวัติรับชำระ (${pays.length}) · รวม ${baht(pays.reduce((a, p) => a + Number(p.amount), 0))} บาท</h3>
-      ${pays.length ? `<div class="dtw"><table class="dt"><thead><tr><th>วันที่</th><th>อ้างอิง</th><th>เลขที่ใบ</th><th class="r">จำนวน</th><th>วิธี</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
-        ${pays.map(p => `<tr><td>${dateTH(p.pay_date)}</td><td class="code sm">${esc(p.ref || '')}</td><td class="code">${esc(p.inv?.inv_no || '')}</td><td class="r b">${baht(p.amount)}</td><td>${esc(p.method || '')}</td><td class="note">${esc(p.note || '')}</td>
+      ${pays.length ? `<div class="dtw"><table class="dt"><thead><tr><th>วันที่</th><th>อ้างอิง</th><th>เลขที่ใบ</th><th class="r">จำนวน</th><th class="r">ค่าปรับ</th><th>วิธี</th><th>หมายเหตุ</th><th></th></tr></thead><tbody>
+        ${pays.map(p => `<tr><td>${dateTH(p.pay_date)}</td><td class="code sm">${esc(p.ref || '')}</td><td class="code">${esc(p.inv?.inv_no || '')}</td><td class="r b">${baht(p.amount)}</td><td class="r">${Number(p.penalty) ? baht(p.penalty) : ''}</td><td>${esc(p.method || '')}</td><td class="note">${esc(p.note || '')}</td>
           <td class="r nowrap"><button class="sm ghost" data-act="dPayEdit" data-id="${p.id}">✎</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ยังไม่มีการรับชำระ</p>'}` : ''}</div>`, 'ddlgw');
 }
 function dInvDlg(id, custId) {
@@ -2090,6 +2109,7 @@ function dPayDlg(id, invId) {
       <div class="w2" id="dpInfo">${i ? dPayInfo(i) : ''}</div>
       <label>วันที่รับ *<input id="dpDate" type="date" value="${p?.pay_date || todayISO()}"></label>
       <label>จำนวนเงิน (บาท) *<input id="dpAmt" type="number" inputmode="decimal" min="0" step="0.01" value="${p ? Number(p.amount) : ''}"><span class="dquick" id="dpQuick">${i ? dPayQuick(i) : ''}</span></label>
+      <label>ค่าปรับ (บาท)<input id="dpPen" type="number" inputmode="decimal" min="0" step="1" value="${p && Number(p.penalty) ? Number(p.penalty) : ''}" placeholder="0"><span class="dquick">${[50, 100].map(v => `<button type="button" class="sm ghost" data-act="dSetPen" data-v="${v}">${v}</button>`).join('')}<button type="button" class="sm ghost" data-act="dSetPen" data-v="">ไม่มี</button></span></label>
       <label>วิธีชำระ<select id="dpMethod">${dOpts(D.lists.method, p?.method || (D.lists.method || [])[0], '-')}</select></label>
       <label>ประเภท<select id="dpKind">${Object.entries(D_KIND).map(([k, l]) => `<option value="${k}" ${(p?.kind || 'pay') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label>อ้างอิง / เลขสลิป<input id="dpRef" value="${esc(p?.ref || '')}"></label>
@@ -2127,9 +2147,10 @@ function dCustPrint(id) {
     <table><thead><tr><th class="n">#</th><th>เลขที่ใบ / สัญญา</th><th>วันที่ออก</th><th>ครบกำหนด</th><th class="r">ยอดหนี้</th><th class="r">รับแล้ว</th><th class="r">คงเหลือ</th><th>สถานะ</th></tr></thead><tbody>
       ${inv.map((i, k) => `<tr><td class="n">${String(k + 1).padStart(2, '0')}</td><td class="imei">${esc(i.inv_no)}</td><td>${dateTH(i.inv_date)}</td><td>${dateTH(i.due_date)}</td><td class="r">${baht(i.amount)}</td><td class="r">${baht(i.paid)}</td><td class="r"><b>${i.state === 'active' ? baht(i.bal) : '-'}</b></td><td>${D_ST[i.st]}${i.over ? ` (${i.over} วัน)` : ''}</td></tr>`).join('')}</tbody></table>
     <h3 style="margin:16px 0 6px;font-size:14px">รายการรับชำระ (${pays.length})</h3>
-    <table><thead><tr><th class="n">#</th><th>วันที่รับ</th><th>เลขที่ใบ</th><th>อ้างอิง</th><th>วิธี</th><th>หมายเหตุ</th><th class="r">จำนวนเงิน</th></tr></thead><tbody>
-      ${pays.length ? pays.map((p, k) => `<tr><td class="n">${String(k + 1).padStart(2, '0')}</td><td>${dateTH(p.pay_date)}</td><td class="imei">${esc(p.inv?.inv_no || '')}</td><td>${esc(p.ref || '')}</td><td>${esc(p.method || '')}</td><td>${esc(p.note || '')}</td><td class="r">${baht(p.amount)}</td></tr>`).join('') : '<tr><td colspan="7" style="text-align:center;color:#888">ยังไม่มีการรับชำระ</td></tr>'}</tbody>
-      <tfoot><tr><td colspan="6" class="r"><b>รวมรับชำระ</b></td><td class="r"><b>${baht(pays.reduce((a, p) => a + Number(p.amount), 0))}</b></td></tr></tfoot></table></section>`;
+    <table><thead><tr><th class="n">#</th><th>วันที่รับ</th><th>เลขที่ใบ</th><th>อ้างอิง</th><th>วิธี</th><th>หมายเหตุ</th><th class="r">จำนวนเงิน</th><th class="r">ค่าปรับ</th></tr></thead><tbody>
+      ${pays.length ? pays.map((p, k) => `<tr><td class="n">${String(k + 1).padStart(2, '0')}</td><td>${dateTH(p.pay_date)}</td><td class="imei">${esc(p.inv?.inv_no || '')}</td><td>${esc(p.ref || '')}</td><td>${esc(p.method || '')}</td><td>${esc(p.note || '')}</td><td class="r">${baht(p.amount)}</td><td class="r">${Number(p.penalty) ? baht(p.penalty) : ''}</td></tr>`).join('') : '<tr><td colspan="8" style="text-align:center;color:#888">ยังไม่มีการรับชำระ</td></tr>'}</tbody>
+      <tfoot><tr><td colspan="6" class="r"><b>รวม</b></td><td class="r"><b>${baht(pays.reduce((a, p) => a + Number(p.amount), 0))}</b></td><td class="r"><b>${baht(pays.reduce((a, p) => a + Number(p.penalty || 0), 0))}</b></td></tr></tfoot></table>
+    ${c.notes.length ? `<h3 style="margin:16px 0 6px;font-size:14px">โน้ตติดตาม (${c.notes.length})</h3><table><thead><tr><th style="width:22%">วันที่</th><th>โน้ต</th><th style="width:16%">ผู้บันทึก</th></tr></thead><tbody>${c.notes.map(n => `<tr><td>${dNoteWhen(n.created_at)}</td><td>${esc(n.note)}</td><td>${esc(n.by_name || '')}</td></tr>`).join('')}</tbody></table>` : ''}</section>`;
   writePrint(w, 'ST-' + (c.code || c.id), body);
 }
 
@@ -2218,9 +2239,11 @@ function dExport() {
     { name: 'ใบหนี้', widths: [17, 12, 30, 12, 12, 12, 12, 10, 14, 30], freeze: true, filter: true,
       rows: [['เลขที่', 'วันที่ออก', 'ลูกค้า', 'ยอดหนี้', 'รับแล้ว', 'คงเหลือ', 'ครบกำหนด', 'เกิน (วัน)', 'สถานะ', 'หมายเหตุ'].map(H),
         ...D.inv.map(i => [T(i.inv_no), T(i.inv_date), T(i.cust?.name), N(i.amount), N(i.paid), N(i.state === 'active' ? i.bal : ''), T(i.due_date), N(i.over || ''), T(D_ST[i.st]), T(i.note)])] },
-    { name: 'รับชำระ', widths: [12, 24, 17, 30, 12, 12, 10, 28, 14], freeze: true, filter: true,
-      rows: [['วันที่รับ', 'อ้างอิง', 'เลขที่ใบ', 'ลูกค้า', 'จำนวนเงิน', 'วิธีชำระ', 'ประเภท', 'หมายเหตุ', 'ผู้บันทึก'].map(H),
-        ...[...D.pay].reverse().map(p => [T(p.pay_date), T(p.ref), T(p.inv?.inv_no), T(p.cust?.name), N(p.amount), T(p.method), T(D_KIND[p.kind]), T(p.note), T(p.by_name)])] }]);
+    { name: 'รับชำระ', widths: [12, 24, 17, 30, 12, 10, 12, 10, 28, 14], freeze: true, filter: true,
+      rows: [['วันที่รับ', 'อ้างอิง', 'เลขที่ใบ', 'ลูกค้า', 'จำนวนเงิน', 'ค่าปรับ', 'วิธีชำระ', 'ประเภท', 'หมายเหตุ', 'ผู้บันทึก'].map(H),
+        ...[...D.pay].reverse().map(p => [T(p.pay_date), T(p.ref), T(p.inv?.inv_no), T(p.cust?.name), N(p.amount), N(Number(p.penalty) || ''), T(p.method), T(D_KIND[p.kind]), T(p.note), T(p.by_name)])] },
+    { name: 'โน้ตติดตาม', widths: [18, 30, 60, 16], freeze: true, filter: true,
+      rows: [['วันเวลา', 'ลูกค้า', 'โน้ต', 'ผู้บันทึก'].map(H), ...(D.notes || []).map(n => [T(new Date(n.created_at).toLocaleString('sv-SE').slice(0, 16)), T(dCust(n.customer_id)?.name), T(n.note), T(n.by_name)])] }]);
   downloadBlob(`ติดตามหนี้-${todayISO()}.xlsx`, wb); toast('ดาวน์โหลดแล้ว');
 }
 const dAfterSave = async (msg, keepDlg) => { await loadDebt(); if (!keepDlg) { try { dlg().close(); } catch { } } renderDebt(); toast(msg); };
@@ -2260,8 +2283,9 @@ const DEBT_ACTS = {
     const i = dFindInv($('#dpInv').value); if (!i) return toast('เลือกใบหนี้จากรายการ', true);
     const amt = +$('#dpAmt').value; if (!(amt > 0)) return toast('ใส่จำนวนเงินที่ได้รับ', true);
     if (!d.id && amt > i.bal + 0.01 && !confirm(`ยอดรับ ${baht(amt)} มากกว่าคงเหลือ ${baht(i.bal)} บาท — บันทึกต่อ? (ส่วนเกินเป็นเครดิตของลูกค้า)`)) return;
-    await rpc('debt_pay_save', { p: { id: d.id || null, invoice_id: i.id, pay_date: $('#dpDate').value, amount: amt, method: $('#dpMethod').value, kind: $('#dpKind').value, ref: $('#dpRef').value, note: $('#dpNote').value, by_name: opName() } });
-    await dAfterSave(`บันทึกรับชำระ ${baht(amt)} บาทแล้ว`);
+    const pen = +($('#dpPen').value || 0); if (pen < 0) return toast('ค่าปรับต้องไม่ติดลบ', true);
+    await rpc('debt_pay_save', { p: { id: d.id || null, invoice_id: i.id, pay_date: $('#dpDate').value, amount: amt, penalty: pen, method: $('#dpMethod').value, kind: $('#dpKind').value, ref: $('#dpRef').value, note: $('#dpNote').value, by_name: opName() } });
+    await dAfterSave(`บันทึกรับชำระ ${baht(amt)} บาท${pen ? ` + ค่าปรับ ${baht(pen)}` : ''} แล้ว`);
   }),
   dPayDel: d => { const p = state.debt.pay.find(x => x.id === +d.id); if (!p || !confirm(`ลบรายการรับชำระ ${baht(p.amount)} บาท (${dateTH(p.pay_date)})?`)) return; guarded(async () => { await rpc('debt_pay_delete', { p_id: p.id }); await dAfterSave('ลบแล้ว'); }); },
   dListSave: () => guarded(async () => {
@@ -2270,6 +2294,12 @@ const DEBT_ACTS = {
   }),
   dImpGo: () => guarded(async () => { if (state.dImp) state.dImp.useLists = !!$('#dImpLists')?.checked; try { dlg().close(); } catch { } await dImportGo(); }),
   dSeg: d => { state.dSeg = d.k; state.dShow = 60; renderDBody(); },
+  dNote: d => dNoteDlg(d.c),
+  dNoteQuick: d => { const t = $('#dNoteTx'); if (t) { t.value = (t.value.trim() ? t.value.trim() + ' · ' : '') + d.v; t.focus(); } },
+  dNoteSave: d => guarded(async () => { const v = ($('#dNoteTx')?.value || '').trim(); if (!v) return toast('พิมพ์โน้ตก่อน', true);
+    await rpc('debt_note_add', { p_customer: +d.c, p_note: v, p_by: opName() }); await loadDebt(); renderDebt(); dNoteDlg(d.c); toast('บันทึกโน้ตแล้ว'); }),
+  dNoteDel: d => { if (!confirm('ลบโน้ตนี้?')) return; guarded(async () => { await rpc('debt_note_delete', { p_id: +d.id }); await loadDebt(); renderDebt(); dNoteDlg(d.c); toast('ลบโน้ตแล้ว'); }); },
+  dSetPen: d => { const a = $('#dpPen'); if (a) a.value = d.v; },
   dMsg: d => dMsgDlg(d.c),
   dMsgCopy: async () => { const ok = await copyText($('#dMsgTx').value); toast(ok ? 'คัดลอกข้อความแล้ว — วางใน LINE / SMS ได้เลย' : 'คัดลอกไม่สำเร็จ — กดค้างที่ข้อความแล้วเลือกคัดลอก', !ok); if (ok) dlg().close(); },
   dMsgEdit: () => dMsgEditDlg(),
@@ -2287,6 +2317,13 @@ function debtBind(e) {
   const t = e.target;
   if (t.dataset.dcs && e.type === 'change') { const id = +t.dataset.dcs, f = t.dataset.f, v = t.value;
     guarded(async () => { try { await rpc('debt_cust_save', { p: { id, name: dCust(id).name, [f]: v } }); dCust(id)[f] = v || null; toast('บันทึกแล้ว'); } catch (err) { renderDBody(); throw err; } }); return true; }
+  if (t.dataset.dpen) { if (e.type !== 'change') return true;
+    const p = state.debt.pay.find(x => x.id === +t.dataset.dpen), v = t.value === '' ? 0 : Math.round(+t.value * 100) / 100;
+    if (!p || !(v >= 0)) { toast('ค่าปรับไม่ถูกต้อง', true); t.value = Number(p?.penalty) || ''; return true; }
+    if (v === Number(p.penalty || 0)) return true;
+    guarded(async () => { try { await rpc('debt_pay_penalty', { p_id: p.id, p_penalty: v }); p.penalty = v; t.classList.add('saved'); setTimeout(() => t.classList.remove('saved'), 900);
+      const r = dPayRows(), b = $('#dPaySum'); if (b) b.querySelectorAll('b')[1].textContent = baht(r.reduce((a, x) => a + Number(x.penalty || 0), 0)); toast(`บันทึกค่าปรับ ${baht(v)} บาท`); }
+      catch (err) { t.value = Number(p.penalty) || ''; throw err; } }); return true; }
   if (t.dataset.dcf && e.type === 'change') { state.dCF = { ...(state.dCF || {}), [t.dataset.dcf]: t.value }; renderDBody(); return true; }
   if (t.dataset.bind === 'dQ') { if (e.type !== 'input') return true; state.dQ = t.value; clearTimeout(state._dqT); state._dqT = setTimeout(() => { const pos = t.selectionStart; renderDBody(); const n = document.querySelector('[data-bind="dQ"]'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { } } }, 220); return true; }
   if (t.dataset.bind === 'dPM' && e.type === 'change') { state.dPM = t.value; renderDBody(); return true; }

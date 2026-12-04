@@ -1644,6 +1644,23 @@ create table if not exists public.debt_payments (
   created_at  timestamptz not null default now()
 );
 create index if not exists debt_pay_inv_idx on public.debt_payments(invoice_id, pay_date);
+-- v5.6 ค่าปรับ (กรอกเอง · แยกจากยอดที่ตัดหนี้)
+alter table public.debt_payments add column if not exists penalty numeric(12,2) not null default 0;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'debt_payments_penalty_chk') then
+    alter table public.debt_payments add constraint debt_payments_penalty_chk check (penalty >= 0);
+  end if;
+end $$;
+-- v5.6 โน้ตติดตามหนี้ (บันทึกการโทร/นัด/การคุย รายลูกค้า)
+create table if not exists public.debt_notes (
+  id          bigint generated always as identity primary key,
+  customer_id bigint not null references public.debt_customers(id) on delete cascade,
+  note        text not null check (length(btrim(note)) between 1 and 2000),
+  by_name     text,
+  created_by  uuid default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+create index if not exists debt_notes_cust_idx on public.debt_notes(customer_id, created_at desc);
 insert into public.app_settings(key, value) values ('debt_lists', '{
   "contact":["ติดต่อได้","ติดต่อไม่ได้"],
   "account":["System lock","Not pay","ชำระยังไม่ดำเนินการ","pay sometimes"],
@@ -1764,17 +1781,45 @@ begin
   if nullif(p->>'pay_date', '') is null then raise exception 'กรุณาใส่วันที่รับ'; end if;
   if coalesce(nullif(p->>'amount', '')::numeric, 0) <= 0 then raise exception 'ยอดรับต้องมากกว่า 0'; end if;
   if v_id is null then
-    insert into debt_payments(ref, pay_date, invoice_id, amount, method, kind, note, by_name)
-    values (nullif(btrim(p->>'ref'), ''), (p->>'pay_date')::date, v_inv, (p->>'amount')::numeric, nullif(btrim(p->>'method'), ''),
-      coalesce(nullif(p->>'kind', ''), 'pay'), nullif(btrim(p->>'note'), ''), nullif(btrim(p->>'by_name'), ''))
+    insert into debt_payments(ref, pay_date, invoice_id, amount, penalty, method, kind, note, by_name)
+    values (nullif(btrim(p->>'ref'), ''), (p->>'pay_date')::date, v_inv, (p->>'amount')::numeric, greatest(0, coalesce(nullif(p->>'penalty', '')::numeric, 0)),
+      nullif(btrim(p->>'method'), ''), coalesce(nullif(p->>'kind', ''), 'pay'), nullif(btrim(p->>'note'), ''), nullif(btrim(p->>'by_name'), ''))
     returning id into v_id;
   else
     update debt_payments set ref = nullif(btrim(p->>'ref'), ''), pay_date = (p->>'pay_date')::date, invoice_id = v_inv, amount = (p->>'amount')::numeric,
+      penalty = case when p ? 'penalty' then greatest(0, coalesce(nullif(p->>'penalty', '')::numeric, 0)) else penalty end,
       method = nullif(btrim(p->>'method'), ''), kind = coalesce(nullif(p->>'kind', ''), 'pay'), note = nullif(btrim(p->>'note'), '')
     where id = v_id;
     if not found then raise exception 'ไม่พบรายการรับชำระ'; end if;
   end if;
   return v_id;
+end $$;
+-- กรอกค่าปรับในตารางรับชำระ
+create or replace function public.debt_pay_penalty(p_id bigint, p_penalty numeric)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if coalesce(p_penalty, 0) < 0 then raise exception 'ค่าปรับต้องไม่ติดลบ'; end if;
+  if coalesce(p_penalty, 0) > 1000000 then raise exception 'ค่าปรับมากเกินไป'; end if;
+  update debt_payments set penalty = coalesce(p_penalty, 0) where id = p_id;
+  if not found then raise exception 'ไม่พบรายการรับชำระ'; end if;
+end $$;
+create or replace function public.debt_note_add(p_customer bigint, p_note text, p_by text default null)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint;
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if coalesce(btrim(p_note), '') = '' then raise exception 'กรุณาพิมพ์โน้ต'; end if;
+  if not exists (select 1 from debt_customers where id = p_customer) then raise exception 'ไม่พบลูกค้า'; end if;
+  insert into debt_notes(customer_id, note, by_name) values (p_customer, left(btrim(p_note), 2000), nullif(btrim(p_by), '')) returning id into v_id;
+  return v_id;
+end $$;
+create or replace function public.debt_note_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  delete from debt_notes where id = p_id and (created_by = auth.uid() or is_admin());
+  if not found then raise exception 'ลบได้เฉพาะโน้ตที่ตัวเองบันทึก'; end if;
 end $$;
 create or replace function public.debt_pay_delete(p_id bigint)
 returns void language plpgsql security definer set search_path = public as $$
@@ -1840,8 +1885,8 @@ begin
       bad := bad || jsonb_build_object('type', 'รับชำระ', 'key', coalesce(r->>'ref', ''), 'why', 'ไม่มีวันที่หรือยอด'); continue; end if;
     if exists (select 1 from debt_payments where invoice_id = v_i and pay_date = (r->>'pay_date')::date and amount = (r->>'amount')::numeric
                and coalesce(ref, '') = coalesce(nullif(btrim(r->>'ref'), ''), '')) then sp := sp + 1; continue; end if;
-    insert into debt_payments(ref, pay_date, invoice_id, amount, method, kind, note, by_name)
-    values (nullif(btrim(r->>'ref'), ''), (r->>'pay_date')::date, v_i, (r->>'amount')::numeric, nullif(btrim(r->>'method'), ''),
+    insert into debt_payments(ref, pay_date, invoice_id, amount, penalty, method, kind, note, by_name)
+    values (nullif(btrim(r->>'ref'), ''), (r->>'pay_date')::date, v_i, (r->>'amount')::numeric, greatest(0, coalesce(nullif(r->>'penalty', '')::numeric, 0)), nullif(btrim(r->>'method'), ''),
       coalesce(nullif(r->>'kind', ''), 'pay'), left(nullif(btrim(r->>'note'), ''), 1000), nullif(btrim(p_by), ''));
     np := np + 1;
   end loop;
@@ -1851,6 +1896,11 @@ end $$;
 alter table public.debt_customers enable row level security;
 alter table public.debt_invoices enable row level security;
 alter table public.debt_payments enable row level security;
+alter table public.debt_notes enable row level security;
+drop policy if exists "read debt_notes" on public.debt_notes;
+create policy "read debt_notes" on public.debt_notes for select to authenticated using (can_debt());
+revoke all on public.debt_notes from anon, authenticated;
+grant select on public.debt_notes to authenticated;
 drop policy if exists "read debt_customers" on public.debt_customers;
 create policy "read debt_customers" on public.debt_customers for select to authenticated using (can_debt());
 drop policy if exists "read debt_invoices" on public.debt_invoices;
@@ -1861,7 +1911,8 @@ revoke all on public.debt_customers, public.debt_invoices, public.debt_payments 
 grant select on public.debt_customers, public.debt_invoices, public.debt_payments to authenticated;
 do $$ declare f text; begin
   foreach f in array array['can_debt()','debt_lists()','debt_lists_set(jsonb)','debt_next_code()','debt_cust_save(jsonb)','debt_cust_delete(bigint)',
-    'debt_inv_save(jsonb)','debt_inv_due(bigint,date,text)','debt_inv_delete(bigint)','debt_pay_save(jsonb)','debt_pay_delete(bigint)','debt_import(jsonb,text)'] loop
+    'debt_inv_save(jsonb)','debt_inv_due(bigint,date,text)','debt_inv_delete(bigint)','debt_pay_save(jsonb)','debt_pay_delete(bigint)','debt_import(jsonb,text)',
+    'debt_pay_penalty(bigint,numeric)','debt_note_add(bigint,text,text)','debt_note_delete(bigint)'] loop
     execute format('revoke all on function public.%s from public, anon', f);
     execute format('grant execute on function public.%s to authenticated', f);
   end loop;
