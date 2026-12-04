@@ -695,3 +695,26 @@ body.public .card:has(.pub-wrap)>h2,body.public .chk-me,body.public #pubF,body.p
 .pub-wrap{position:relative}
 .pub-swipe{font-size:12px;color:var(--mut);margin:6px 2px 0;text-align:right}
 @media (min-width:700px){.pub-swipe{display:none}}
+
+/* ===== v5.3.3 ตารางหน้าลิงก์แชร์ใหญ่ขึ้นอีก ===== */
+.pub-tbl,.pub-tbl td{font-size:16px}
+.pub-tbl th{font-size:14px;padding:12px 10px}
+.pub-tbl td{padding:14px 10px}
+.pub-tbl td.code{font-size:15.5px}
+.pub-tbl td.dt small{font-size:13px}
+.ckb{width:40px;height:40px;font-size:22px;border-radius:10px}
+.pub-tbl th.ck,.pub-tbl td.ck{width:60px}
+.pub-tbl td.ck small{font-size:11.5px;max-width:72px}
+@media (max-width:480px){
+  body.public .card:has(.pub-wrap){margin-left:-10px;margin-right:-10px;padding:14px 6px;border-radius:16px}
+  .pub-wrap{border-radius:12px}
+  .pub-tbl,.pub-tbl th,.pub-tbl td{font-size:15px}
+  .pub-tbl th{font-size:13px;padding:11px 6px}
+  .pub-tbl td{padding:13px 6px}
+  .pub-tbl td.code{font-size:14.5px;letter-spacing:-.01em}
+  .pub-tbl td.dt small{font-size:12px}
+  .pub-tbl td:nth-child(3){max-width:104px}
+  .pub-tbl th.ck,.pub-tbl td.ck{width:50px;padding-left:6px!important;padding-right:4px!important}
+  .pub-tbl td.ck small{font-size:11px}
+}
+.pub-xl{margin:12px 0 2px;width:100%}

@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.3.2';
+const APP_VER = '5.3.5';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -1401,7 +1401,7 @@ function exportActs() {
   const d = x => { const t = new Date(x); return t.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' ' + t.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }); };
   const head = [H('ลำดับ'), H('รุ่น'), H('IMEI'), H('วันที่ Activate'), H('สี'), H('สถานะ'), H('ผู้ลงข้อมูล'), H('ยืนยัน Act'), H('ผู้ยืนยัน'), H('วันที่ยืนยัน'), ...(pub ? [] : [H('หมายเหตุ')])];
   const rows = [head, ...list.map((a, i) => [{ v: list.length - i, s: 2, n: 1 }, T(a.model), { v: a.imei, s: 3 }, T(d(a.activated_at)), T(a.color), T('Activated'), T(a.by_name), T(a.checked_by ? '✓ ยืนยันแล้ว' : ''), T(a.checked_by), T(a.checked_at ? d(a.checked_at) : ''), ...(pub ? [] : [T(a.note)])])];
-  const tag = [state.actM, q && 'ค้นหา-' + q].filter(Boolean).join('-').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+  const tag = [state.actM, f && (f === 'ok' ? 'ยืนยันแล้ว' : 'ยังไม่ยืนยัน'), q && 'ค้นหา-' + q].filter(Boolean).join('-').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
   const ln = pub && state.pub.name && state.pub.name !== 'ทุกยี่ห้อ' ? '-' + state.pub.name.replace(/[\\/:*?"<>|\s]+/g, '_') : '';
   downloadBlob(`Activate${ln}-${todayISO()}${tag ? '-' + tag : ''}.xlsx`, XL.workbook([{ name: 'Activate', widths: [8, 28, 20, 18, 14, 12, 18, 12, 18, 18, ...(pub ? [] : [26])], rows, freeze: true, filter: true }]));
   toast(`ส่งออก ${num(list.length)} รายการ`);
@@ -1466,7 +1466,7 @@ function pubRowsHtml() {
   return `<p class="hint" style="margin:0 0 6px">${num(list.length)} รายการ${state.actM ? ` · รุ่น ${esc(state.actM)}` : ''} · ใหม่สุดอยู่บน</p>
   <div class="pub-wrap"><table class="pub-tbl"><thead><tr><th>#</th><th class="ck">ยืนยัน<br>Act</th><th>รุ่น</th><th>IMEI</th><th>วันที่</th><th>สี</th><th>สถานะ</th><th>ผู้ลงข้อมูล</th></tr></thead><tbody>
   ${shown.map((a, i) => `<tr class="${a.checked_by ? 'chk' : ''}"><td class="n">${list.length - i}</td><td class="ck"><button class="ckb ${a.checked_by ? 'on' : ''}" data-act="pubCheck" data-id="${a.id}" aria-pressed="${!!a.checked_by}" aria-label="${a.checked_by ? 'ยืนยันการ Act แล้ว โดย ' + esc(a.checked_by) : 'ติ๊กเพื่อยืนยันการ Act'}">${a.checked_by ? '✓' : ''}</button>${a.checked_by ? `<small>${esc(a.checked_by)}<br>${new Date(a.checked_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit' })}</small>` : ''}</td><td>${esc(a.model)}</td><td class="code">${esc(a.imei)}</td><td class="dt">${new Date(a.activated_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' })}<small>${new Date(a.activated_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}</small></td><td>${esc(a.color)}</td><td><span class="st">✓<span class="st-t"> Activated</span></span></td><td>${esc(a.by_name || '-')}</td></tr>`).join('')}
-  </tbody></table></div><p class="pub-swipe">เลื่อนตารางไปทางซ้ายเพื่อดู สี · สถานะ · ผู้ลงข้อมูล →</p>${list.length > shown.length ? `<p class="hint center">แสดง ${num(shown.length)} รายการล่าสุด — ค้นหาหรือโหลด Excel เพื่อดูทั้งหมด</p>` : ''}`;
+  </tbody></table></div><p class="pub-swipe">เลื่อนตารางไปทางซ้ายเพื่อดู สี · สถานะ · ผู้ลงข้อมูล →</p><button class="primary big pub-xl" data-act="actExport">⬇️ โหลด Excel ตามตารางนี้ (${num(list.length)} รายการ)</button>${list.length > shown.length ? `<p class="hint center">แสดง ${num(shown.length)} รายการล่าสุด — ค้นหาหรือโหลด Excel เพื่อดูทั้งหมด</p>` : ''}`;
 }
 
 /* ประวัติเอกสาร */
@@ -2007,7 +2007,7 @@ function modelDlg(id) {
 
 /* ---------- พิมพ์เอกสาร (A4) ---------- */
 const PRINT_MARK = '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="4" rx="1" fill="#ff9d4d"/><rect x="4.5" y="9.6" width="15" height="10.4" rx="1" fill="#ff9d4d"/><rect x="4.5" y="9.6" width="15" height="2.8" fill="#ffc28f"/><rect x="10" y="13.8" width="4" height="2.2" fill="#141414"/></svg>';
-const imeiFmt = s => /^\d{15}$/.test(s) ? `${s.slice(0, 2)} ${s.slice(2, 8)} ${s.slice(8, 14)} ${s.slice(14)}` : s;
+const imeiFmt = s => String(s ?? '').replace(/\s+/g, ''); // พิมพ์เป็นเลขติดกัน ไม่เว้นวรรค
 // cells: [label, value, span] — span: ไม่ใส่ = 1 ช่อง, 2 = 2 ช่อง, 1/true = เต็มแถว
 function metaGrid(cells, cols = 3) {
   let html = '', used = 0;
@@ -2069,7 +2069,7 @@ tr{break-inside:avoid}
 td.n,th.n{width:38px;font-size:10.5px}td.n{color:var(--mut)}
 .r{text-align:right}
 td.q{font-weight:500;font-size:14px}
-.imei{font-weight:500;font-size:13px;letter-spacing:.05em;white-space:nowrap}
+.imei{font-weight:500;font-size:13px;letter-spacing:0;white-space:nowrap}
 td.wr{border-bottom:1px solid var(--line)}
 tr.grp td{background:var(--soft);color:var(--ink);font-weight:600;font-size:11.5px;padding:6px 10px;border-bottom:0}
 tr.grp td span{color:var(--mut);font-weight:500}
@@ -2092,7 +2092,13 @@ tr.grp td span{color:var(--mut);font-weight:500}
 .cut::before,.cut::after{content:"";flex:1;border-top:1px dashed #d6d0c9}
 .foot{margin-top:18px;color:#6f6a64;font-size:10px;display:flex;justify-content:space-between}
 .meta.c4{grid-template-columns:repeat(4,1fr)}
-/* โหมดกะทัดรัด (มากกว่า 20 เครื่อง): 2 คอลัมน์ ~60 เครื่องต่อหน้า */
+/* โหมดกะทัดรัด (มากกว่า 6 เครื่อง): IMEI 4 คอลัมน์ ~70–90 เครื่องต่อหน้า */
+.cp .plogo{height:36px}.cp .kicker{margin-bottom:2px}.cp .sub{margin-top:2px;font-size:11px}
+.cp .docno .v{font-size:15px;padding:3px 10px}
+.cp table th{padding:3px 8px;font-size:10px}.cp table td{padding:2px 8px;font-size:11px;line-height:1.35}
+.cp .grp2[style]{margin-top:6px!important}
+.cp .ic{padding:1px 2px;line-height:1.22}.cp .grp2{margin-top:4px}.cp .ig{margin-top:1px}
+.cp .meta>div{padding:3px 11px 4px}.cp .lbl{font-size:9.5px;margin:0}.cp .hd{gap:14px}
 .cp .hd{padding-bottom:10px}.cp .mark{width:40px;height:40px;border-radius:11px}.cp .mark svg{width:23px;height:23px}.cp h1{font-size:21px}
 .cp .meta{margin:8px 0 4px}.cp .meta>div{padding:4px 11px 5px}.cp .val{font-size:12px}
 .grp2{margin-top:5px;break-inside:auto}
@@ -2101,7 +2107,7 @@ tr.grp td span{color:var(--mut);font-weight:500}
 .ig{display:grid;grid-template-columns:repeat(4,1fr);column-gap:10px;margin-top:2px}
 .ic{display:flex;align-items:center;gap:5px;padding:1.5px 2px;border-bottom:1px solid var(--line);font-size:10.5px;line-height:1.3;white-space:nowrap;break-inside:avoid}
 .ic .n{font:500 9px "IBM Plex Mono",monospace;color:var(--mut);min-width:15px}
-.ic .imei{font-size:10.8px;letter-spacing:.02em;font-weight:500}
+.ic .imei{font-size:11px;letter-spacing:0;font-weight:500}
 .ic i.box{display:inline-block;width:9px;height:9px;border:1.2px solid #5f5a54;border-radius:2px;flex:none}
 .cp .total{margin-top:5px}.cp .total b{font-size:17px}
 .cp .sign{margin-top:10px}.cp .sign>div{padding:8px 14px 7px}.cp .sign .ln{height:28px}
@@ -2206,7 +2212,7 @@ async function printDoc(no, mode = 'table') {
     const head = sheetHead({ title, en, no: d.doc_no, sub: `${n} เครื่อง · ${groups.size} รุ่น${its.length ? ` · อุปกรณ์ ${its.length} รายการ` : ''}${d.req_no ? ' · อ้างอิงคำขอ ' + esc(d.req_no) : ''}` });
     if (!n) {
       body = `<section>${sheetHead({ title, en, no: d.doc_no, sub: its.length ? `อุปกรณ์ ${its.length} รายการ${d.req_no ? ' · อ้างอิงคำขอ ' + esc(d.req_no) : ''}` : 'ไม่มีเครื่องคืนเข้าคลัง' })}${metaGrid(metaCells, 4)}${itTbl}${its.length ? `<div class="total"><span>รวมทั้งสิ้น<b>${num(its.reduce((a, i) => a + i.qty, 0))}</b>ชิ้น · ${its.length} รายการ</span></div>` : ''}${sold}${miss}${sign}</section>`;
-    } else if (n + (groups.size > 1 ? groups.size : 0) <= 12) { // แบบตารางใหญ่ (มีช่องสภาพ/หมายเหตุ)
+    } else if (n + (groups.size > 1 ? groups.size : 0) + its.length <= 6) { // แบบตารางใหญ่ (มีช่องสภาพ/หมายเหตุ) — เฉพาะใบเล็ก ให้จบ 1 หน้าเสมอแม้พิมพ์จากมือถือ
       let k = 0;
       body = `<section>${head}${metaGrid(metaCells, 4)}${pills}
       <table><thead><tr><th class="n">#</th><th>IMEI / ซีเรียล</th><th>รุ่นเครื่อง</th><th style="width:30%">สภาพ / หมายเหตุ</th></tr></thead><tbody>
@@ -2215,7 +2221,7 @@ async function printDoc(no, mode = 'table') {
       </tbody></table>
       ${itTbl}<div class="total"><span>รวมทั้งสิ้น<b>${n}</b>เครื่อง${itTotal}</span></div>${sold}${miss}${sign}</section>`;
     } else {
-      // แบบกะทัดรัด: จัดกลุ่มตามรุ่น · IMEI เรียง 4 คอลัมน์ (≈ 70–90 เครื่องจบใน A4 ใบเดียว)
+      // แบบกะทัดรัด: จัดกลุ่มตามรุ่น · IMEI เรียง 4 คอลัมน์ (≈ 70–90 เครื่อง + ของใช้ จบใน A4 ใบเดียว)
       let k = 0;
       body = `<section class="cp">${head}${metaGrid(metaCells, 4)}
         ${[...groups].map(([m, a]) => `<div class="grp2"><div class="gh"><b>${esc(m)}</b><span>${a.length} เครื่อง</span></div>
