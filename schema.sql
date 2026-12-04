@@ -180,6 +180,7 @@ alter table public.profiles add column if not exists can_request boolean not nul
 alter table public.profiles add column if not exists can_issue   boolean not null default false;  -- จ่าย/คืน/สต็อก/บิล
 alter table public.profiles add column if not exists can_act     boolean not null default false;  -- บันทึก Activate
 alter table public.profiles add column if not exists can_actview boolean not null default false;  -- ดู Activate ทั้งหมด (อย่างเดียว)
+alter table public.profiles add column if not exists can_billview boolean not null default false; -- ดูบิลผิด (อย่างเดียว) — v5.4
 alter table public.profiles add column if not exists is_admin    boolean not null default false;  -- จัดการผู้ใช้/ตั้งค่า
 create unique index if not exists profiles_username_uq on public.profiles(lower(username)) where username <> '';
 
@@ -247,6 +248,10 @@ create or replace function public.can_act()
 returns boolean language sql stable security definer set search_path = public as $$
   select coalesce((select can_issue from profiles where user_id = auth.uid()), false)
 $$;
+create or replace function public.can_billview()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select can_billview or can_issue from profiles where user_id = auth.uid()), false)
+$$;
 create or replace function public.can_actview()
 returns boolean language sql stable security definer set search_path = public as $$
   select coalesce((select can_actview from profiles where user_id = auth.uid()), false)
@@ -285,13 +290,14 @@ begin
   update profiles set role = p_role where user_id = p_user;
 end $$;
 -- ตั้งสิทธิ์รายคน (ผู้ดูแลระบบ) — เอาสิทธิ์ผู้ดูแลของตัวเองออกไม่ได้
-create or replace function public.set_perms(p_user uuid, p_request boolean, p_issue boolean, p_act boolean, p_actview boolean, p_admin boolean)
+drop function if exists public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean);
+create or replace function public.set_perms(p_user uuid, p_request boolean, p_issue boolean, p_act boolean, p_actview boolean, p_admin boolean, p_billview boolean default null)
 returns void language plpgsql security definer set search_path = public as $$
 begin
   if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if p_user = auth.uid() and not coalesce(p_admin, false) then raise exception 'เอาสิทธิ์ผู้ดูแลระบบของตัวเองออกไม่ได้'; end if;
   update profiles set can_request = coalesce(p_request, false), can_issue = coalesce(p_issue, false), can_act = coalesce(p_issue, false),
-    can_actview = coalesce(p_actview, false), is_admin = coalesce(p_admin, false),
+    can_actview = coalesce(p_actview, false), is_admin = coalesce(p_admin, false), can_billview = coalesce(p_billview, can_billview),
     role = case when coalesce(p_issue, false) or coalesce(p_admin, false) then 'issuer' when coalesce(p_request, false) then 'requester' else 'viewer' end
   where user_id = p_user;
   if not found then raise exception 'ไม่พบผู้ใช้'; end if;
@@ -373,7 +379,7 @@ begin
     if p_perms is not null then
       update profiles set can_request = coalesce((p_perms->>'request')::boolean, false), can_issue = coalesce((p_perms->>'issue')::boolean, false),
         can_act = coalesce((p_perms->>'issue')::boolean, false), can_actview = coalesce((p_perms->>'actview')::boolean, false),
-        is_admin = coalesce((p_perms->>'admin')::boolean, false) where user_id = v_id;
+        is_admin = coalesce((p_perms->>'admin')::boolean, false), can_billview = coalesce((p_perms->>'billview')::boolean, false) where user_id = v_id;
     else
       update profiles set can_request = v_role <> 'viewer', can_issue = v_role = 'issuer', can_act = v_role = 'issuer', can_actview = v_role = 'viewer', is_admin = v_role = 'issuer' where user_id = v_id;
     end if;
@@ -1372,8 +1378,9 @@ grant select on public.documents, public.document_items, public.loans,
 revoke all on function public.next_doc_no(text) from public, anon, authenticated;
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.set_role(uuid,text)                              from public, anon;
-revoke all on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean) from public, anon;
-grant execute on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean) to authenticated;
+revoke all on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean) from public, anon;
+grant execute on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean) to authenticated;
+grant execute on function public.can_billview() to authenticated;
 grant execute on function public.is_admin(), public.can_request(), public.can_act(), public.can_actview(), public.act_editor() to authenticated;
 revoke all on function public.profile_update(text,text)                        from public, anon;
 revoke all on function public.admin_reset(text,text)                           from public, anon;
@@ -1494,7 +1501,7 @@ insert into public.app_settings(key, value) values ('bill_cats',
 create or replace function public.bill_cats()
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 begin
-  if not is_issuer() then raise exception 'เฉพาะผู้จ่ายเบิกเท่านั้น'; end if;
+  if not can_billview() then raise exception 'ไม่มีสิทธิ์ดูบิลผิด'; end if;
   return coalesce((select value from app_settings where key = 'bill_cats'), '[]'::jsonb);
 end $$;
 create or replace function public.bill_cats_set(p_cats jsonb)
@@ -1564,9 +1571,9 @@ end $$;
 alter table public.bad_bills enable row level security;
 alter table public.bill_images enable row level security;
 drop policy if exists "read bad_bills" on public.bad_bills;
-create policy "read bad_bills" on public.bad_bills for select to authenticated using (is_issuer());
+create policy "read bad_bills" on public.bad_bills for select to authenticated using (can_billview());
 drop policy if exists "read bill_images" on public.bill_images;
-create policy "read bill_images" on public.bill_images for select to authenticated using (is_issuer());
+create policy "read bill_images" on public.bill_images for select to authenticated using (can_billview());
 revoke all on public.bad_bills, public.bill_images from anon, authenticated;
 grant select on public.bad_bills, public.bill_images to authenticated;
 revoke all on function public.bill_cats() from public, anon;

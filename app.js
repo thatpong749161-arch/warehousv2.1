@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.3.5';
+const APP_VER = '5.4.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -47,8 +47,9 @@ const P = () => state.perm || {};
 const isIssuer = () => !!P().issue;
 const isAdmin = () => !!P().admin;
 const actEditor = () => isAdmin() || !!P().issue;
-const PERM_T = [['request', 'เบิก'], ['issue', 'จ่าย (+Activate)'], ['actview', 'ดู Activate'], ['admin', 'ผู้ดูแล']];
-const roleLabel = () => isAdmin() ? 'ผู้ดูแล' : isIssuer() ? 'ผู้จ่ายเบิก' : P().request ? 'ผู้เบิก' : P().act ? 'Activate' : P().actview ? 'ผู้ดู Activate' : 'ไม่มีสิทธิ์'
+const PERM_T = [['request', 'เบิก'], ['issue', 'จ่าย (+Activate)'], ['actview', 'ดู Activate'], ['billview', 'ดูบิลผิด'], ['admin', 'ผู้ดูแล']];
+const canBillView = () => !!(P().issue || P().billview);
+const roleLabel = () => isAdmin() ? 'ผู้ดูแล' : isIssuer() ? 'ผู้จ่ายเบิก' : P().request ? 'ผู้เบิก' : P().act ? 'Activate' : P().actview ? 'ผู้ดู Activate' : P().billview ? 'ผู้ดูบิลผิด' : 'ไม่มีสิทธิ์'
 // v3.0 ของใช้ (เก้าอี้ บูธ ...) = models.kind 'item' · นับเป็นจำนวน ไม่มี IMEI
 const isItemM = id => state.modelMap.get(+id)?.kind === 'item';
 const unitOf = id => state.modelMap.get(+id)?.unit || 'เครื่อง';
@@ -75,7 +76,7 @@ function navList() {
   if (p.issue) n.push(['requests', 'คำขอ', 'list'], ['return', 'รับคืน', 'ret'], ['out', 'ค้างอยู่', 'dev'], ['stock', 'สต็อก', 'box']);
   else if (p.request) n.push(['request', 'ขอเบิก', 'req'], ['requests', 'คำขอของฉัน', 'list']);
   if (p.act || p.actview || p.admin) n.push(['act', 'Activate', 'act']);
-  if (p.issue) n.push(['bills', 'บันทึกบิลผิด', 'bill']);
+  if (p.issue) n.push(['bills', 'บันทึกบิลผิด', 'bill']); else if (p.billview) n.push(['bills', 'บิลผิด', 'bill']);
   if (p.request || p.issue) n.push(['news', 'ประกาศ', 'news']);
   if (p.issue) n.push(['history', 'ประวัติ', 'hist']);
   if (!n.length) n.push(['settings', 'ตั้งค่า', 'hist']);
@@ -299,9 +300,9 @@ async function loadAppConfig() {
   try { const { data } = await sb.rpc('app_config'); if (data) { state.signupOpen = data.allow_signup !== false; state.actAccess = data.act_access || 'all'; } } catch { }
 }
 async function loadRole() {
-  const { data, error } = await sb.from('profiles').select('role,name,dept,username,can_request,can_issue,can_act,can_actview,is_admin').eq('user_id', state.session.user.id).maybeSingle();
+  const { data, error } = await sb.from('profiles').select('role,name,dept,username,can_request,can_issue,can_act,can_actview,can_billview,is_admin').eq('user_id', state.session.user.id).maybeSingle();
   if (error) throw error;
-  state.perm = { request: !!data?.can_request, issue: !!data?.can_issue, act: !!data?.can_issue, actview: !!data?.can_actview, admin: !!data?.is_admin };
+  state.perm = { request: !!data?.can_request, issue: !!data?.can_issue, act: !!data?.can_issue, actview: !!data?.can_actview, billview: !!data?.can_billview, admin: !!data?.is_admin };
   state.role = state.perm.issue ? 'issuer' : state.perm.request ? 'requester' : 'viewer';
   state.me = { name: data?.name || '', dept: data?.dept || '', username: data?.username || showId(state.session.user.email) };
 }
@@ -1508,7 +1509,7 @@ function viewSettings() {
     <button class="primary big" data-act="addUser">＋ เพิ่มผู้ใช้</button>
     <label class="chk" style="margin:12px 0 0"><input type="checkbox" id="allowSignup" ${state.signupOpen ? 'checked' : ''}> ให้ผู้ใช้กด “สมัครใช้งาน” เองได้ที่หน้าเข้าสู่ระบบ</label></section>
   <section class="card"><h2>สิทธิ์ผู้ใช้</h2>
-    <small style="margin-bottom:8px">แตะเพื่อเปิด/ปิดสิทธิ์ (บันทึกทันที) · <b>เบิก</b> ขอเบิก · <b>จ่าย</b> จ่าย/รับคืน/สต็อก/บิลผิด และบันทึก Activate · <b>ดู Activate</b> ดูรายการ Activate อย่างเดียว · <b>ผู้ดูแล</b> จัดการผู้ใช้/ตั้งค่า/ลิงก์แชร์ · คนที่สมัครเองได้ “เบิก”</small>
+    <small style="margin-bottom:8px">แตะเพื่อเปิด/ปิดสิทธิ์ (บันทึกทันที) · <b>เบิก</b> ขอเบิก · <b>จ่าย</b> จ่าย/รับคืน/สต็อก/บิลผิด และบันทึก Activate · <b>ดู Activate</b> ดูรายการ Activate อย่างเดียว · <b>ดูบิลผิด</b> ดู Dashboard/รายการบิลผิด + โหลด Excel (แก้ไม่ได้) · <b>ผู้ดูแล</b> จัดการผู้ใช้/ตั้งค่า/ลิงก์แชร์ · คนที่สมัครเองได้ “เบิก”</small>
     <div id="users"><p class="muted">กำลังโหลด...</p></div></section>
   <section class="card"><h2>ข้อมูล</h2>
     <p class="muted">ข้อมูลเก็บบน Supabase ใช้ร่วมกันทุกเครื่อง/ทุกคน (ต้องออนไลน์)</p>
@@ -1528,12 +1529,12 @@ function viewSettings() {
 }
 async function loadUsersInto() {
   const box = $('#users'); if (!box) return;
-  const { data, error } = await sb.from('profiles').select('user_id,email,role,username,name,can_request,can_issue,can_act,can_actview,is_admin').order('created_at');
+  const { data, error } = await sb.from('profiles').select('user_id,email,role,username,name,can_request,can_issue,can_act,can_actview,can_billview,is_admin').order('created_at');
   if (error) { box.innerHTML = `<p class="badge err">${esc(errMsg(error))}</p>`; return; }
   const me = state.session.user.id;
   box.innerHTML = data.map(u => `<div class="line"><div class="grow"><b>${esc(u.name || u.username || showId(u.email) || '-')}</b><small><span class="code">${esc(u.username || showId(u.email))}</span>${u.user_id === me ? ' · คุณ' : ''}</small></div>
     ${u.user_id === me ? '' : `<button class="ghost" data-act="resetPw" data-u="${u.user_id}" data-n="${esc(u.username || showId(u.email))}" title="ตั้งรหัสผ่านใหม่" style="padding:6px">🔑</button>`}
-    </div><div class="perm-ticks sm" data-pu="${u.user_id}">${PERM_T.map(([k, t]) => { const col = { request: 'can_request', issue: 'can_issue', act: 'can_act', actview: 'can_actview', admin: 'is_admin' }[k];
+    </div><div class="perm-ticks sm" data-pu="${u.user_id}">${PERM_T.map(([k, t]) => { const col = { request: 'can_request', issue: 'can_issue', act: 'can_act', actview: 'can_actview', billview: 'can_billview', admin: 'is_admin' }[k];
       return `<label class="ptick"><input type="checkbox" data-perm="${k}" ${u[col] ? 'checked' : ''} ${u.user_id === me && k === 'admin' ? 'disabled' : ''}><span>${t}</span></label>`; }).join('')}</div>`).join('');
 }
 
@@ -1665,7 +1666,7 @@ function billCardHtml(b) {
     ${b.reason ? `<p>${esc(b.reason).replace(/\n/g, '<br>')}</p>` : ''}
     ${im.length ? `<div class="ann-imgs n${Math.min(im.length, 3)}">${im.map((r, i) => `<button class="ann-img" data-act="billImgView" data-b="${b.id}" data-i="${i}" aria-label="ดูรูปที่ ${i + 1}"><img src="${r.data}" alt="" loading="lazy">${i === 2 && im.length > 3 ? `<span>+${im.length - 3}</span>` : ''}</button>`).slice(0, 3).join('')}</div>` : ''}
     <footer>${esc(b.by_name || '')}${b.by_name ? ' · ' : ''}บันทึก ${fmt(b.created_at)}</footer>
-    <div class="row" style="margin:10px 0 0"><button data-act="billEdit" data-id="${b.id}">✎ แก้ไข</button><button class="danger" data-act="billDel" data-id="${b.id}">🗑 ลบ</button></div>
+    ${isIssuer() ? `<div class="row" style="margin:10px 0 0"><button data-act="billEdit" data-id="${b.id}">✎ แก้ไข</button><button class="danger" data-act="billDel" data-id="${b.id}">🗑 ลบ</button></div>` : ''}
   </article>`;
 }
 function billImgDlg(id, i) { imgViewer(state.billImgs.get(+id) || [], +i, 'billImgView', 'b', id); }
@@ -1696,7 +1697,7 @@ function billCatsDlg() {
 }
 function viewBills() {
   if (state.bills == null) { loadBills().then(render).catch(e => toast(errMsg(e), true)); return '<p class="muted center" style="padding:40px 0">กำลังโหลด...</p>'; }
-  if (state.billEdit) return billFormHtml();
+  if (state.billEdit && isIssuer()) return billFormHtml();
   const rows = billInSpan(), [a, b] = billSpan(), list = billFiltered(), f = state.billF;
   const tabs = `<div class="seg" style="margin:0 0 12px"><button data-act="billTab" data-t="dash" class="${state.billTab === 'dash' ? 'on' : ''}">📊 Dashboard</button><button data-act="billTab" data-t="list" class="${state.billTab === 'list' ? 'on' : ''}">🧾 รายการ (${list.length})</button></div>`;
   const range = `<div class="rchips">${BILL_R.map(([k, t]) => `<button class="rchip ${state.billRange === k ? 'on' : ''}" data-act="billRange" data-r="${k}">${t}</button>`).join('')}</div>
@@ -1704,8 +1705,8 @@ function viewBills() {
     <p class="hint" style="margin:6px 0 0">${dateTH(a)} – ${dateTH(b)}</p>`;
   const flt = Object.entries(f).filter(([, v]) => v);
   const fbar = flt.length ? `<div class="bill-flt">กรอง: ${flt.map(([k, v]) => `<button class="rchip on" data-act="billPick" data-k="${k}" data-v="${esc(v)}">${k === 'day' ? dateTH(v) : esc(v)} ✕</button>`).join('')}</div>` : '';
-  const head = `<div class="news-hero bill-hero"><div><small>เฉพาะผู้จ่ายเบิก</small><b>บิลที่ไม่ถูกต้อง</b></div><span>${rows.length}</span></div>
-    <div class="row" style="margin:0 0 12px"><button class="primary big" data-act="billNew" style="margin:0">＋ บันทึกบิลผิด</button><button data-act="billCats" style="flex:0 0 auto" title="แก้หัวข้อความผิด">⚙️ หัวข้อ</button></div>`;
+  const head = `<div class="news-hero bill-hero"><div><small>${isIssuer() ? 'เฉพาะผู้จ่ายเบิก' : 'ดูอย่างเดียว'}</small><b>บิลที่ไม่ถูกต้อง</b></div><span>${rows.length}</span></div>
+    ${isIssuer() ? `<div class="row" style="margin:0 0 12px"><button class="primary big" data-act="billNew" style="margin:0">＋ บันทึกบิลผิด</button><button data-act="billCats" style="flex:0 0 auto" title="แก้หัวข้อความผิด">⚙️ หัวข้อ</button></div>` : ''}`;
   if (state.billTab === 'list') {
     const page = list.slice(0, state.billShow || 30);
     loadBillImgs(page.map(x => x.id)).then(ch => { if (ch && state.view === 'bills' && state.billTab === 'list' && !state.billEdit) render(); });
@@ -2460,7 +2461,7 @@ const actions = {
   billPick: d => { state.billF[d.k] = state.billF[d.k] === d.v ? null : d.v; state.billTab = 'list'; state.billShow = 30; render(); window.scrollTo(0, 0); },
   billMonth: d => { state.billRange = 'custom'; state.billFrom = d.v + '-01'; const [y, m] = d.v.split('-').map(Number); state.billTo = new Date(y, m, 0).toLocaleDateString('sv-SE'); render(); },
   billMore: () => { state.billShow = (state.billShow || 30) + 30; render(); },
-  billNew: () => { state.billEdit = 'new'; state.billDraft = { keep: [], add: [], del: [] }; render(); window.scrollTo(0, 0); },
+  billNew: () => { if (!isIssuer()) return; state.billEdit = 'new'; state.billDraft = { keep: [], add: [], del: [] }; render(); window.scrollTo(0, 0); },
   billEdit: d => { const b = state.bills.find(x => x.id === +d.id); if (!b) return; state.billEdit = b.id;
     state.billDraft = { keep: (state.billImgs.get(b.id) || []).map(r => ({ id: r.id, data: r.data })), add: [], del: [] }; render(); window.scrollTo(0, 0); },
   billCancel: () => { state.billEdit = null; state.billDraft = null; render(); },
@@ -2717,7 +2718,7 @@ function onBind(e) {
   if (t.dataset.perm && e.type === 'change') {
     const box = t.closest('[data-pu]'), uid = box.dataset.pu, v = k => !!box.querySelector(`[data-perm="${k}"]`)?.checked;
     guarded(async () => { try {
-      await rpc('set_perms', { p_user: uid, p_request: v('request'), p_issue: v('issue'), p_act: v('issue'), p_actview: v('actview'), p_admin: v('admin') });
+      await rpc('set_perms', { p_user: uid, p_request: v('request'), p_issue: v('issue'), p_act: v('issue'), p_actview: v('actview'), p_admin: v('admin'), p_billview: v('billview') });
       toast('บันทึกสิทธิ์แล้ว'); if (uid === state.session.user.id) { await loadRole(); render(); }
     } catch (err) { loadUsersInto(); throw err; } });
     return;
