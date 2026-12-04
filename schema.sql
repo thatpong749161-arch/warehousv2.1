@@ -291,13 +291,15 @@ begin
 end $$;
 -- ตั้งสิทธิ์รายคน (ผู้ดูแลระบบ) — เอาสิทธิ์ผู้ดูแลของตัวเองออกไม่ได้
 drop function if exists public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean);
-create or replace function public.set_perms(p_user uuid, p_request boolean, p_issue boolean, p_act boolean, p_actview boolean, p_admin boolean, p_billview boolean default null)
+drop function if exists public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean);
+alter table public.profiles add column if not exists can_debt boolean not null default false;
+create or replace function public.set_perms(p_user uuid, p_request boolean, p_issue boolean, p_act boolean, p_actview boolean, p_admin boolean, p_billview boolean default null, p_debt boolean default null)
 returns void language plpgsql security definer set search_path = public as $$
 begin
   if not is_admin() then raise exception 'เฉพาะผู้ดูแลระบบ'; end if;
   if p_user = auth.uid() and not coalesce(p_admin, false) then raise exception 'เอาสิทธิ์ผู้ดูแลระบบของตัวเองออกไม่ได้'; end if;
   update profiles set can_request = coalesce(p_request, false), can_issue = coalesce(p_issue, false), can_act = coalesce(p_issue, false),
-    can_actview = coalesce(p_actview, false), is_admin = coalesce(p_admin, false), can_billview = coalesce(p_billview, can_billview),
+    can_actview = coalesce(p_actview, false), is_admin = coalesce(p_admin, false), can_billview = coalesce(p_billview, can_billview), can_debt = coalesce(p_debt, can_debt),
     role = case when coalesce(p_issue, false) or coalesce(p_admin, false) then 'issuer' when coalesce(p_request, false) then 'requester' else 'viewer' end
   where user_id = p_user;
   if not found then raise exception 'ไม่พบผู้ใช้'; end if;
@@ -379,7 +381,7 @@ begin
     if p_perms is not null then
       update profiles set can_request = coalesce((p_perms->>'request')::boolean, false), can_issue = coalesce((p_perms->>'issue')::boolean, false),
         can_act = coalesce((p_perms->>'issue')::boolean, false), can_actview = coalesce((p_perms->>'actview')::boolean, false),
-        is_admin = coalesce((p_perms->>'admin')::boolean, false), can_billview = coalesce((p_perms->>'billview')::boolean, false) where user_id = v_id;
+        is_admin = coalesce((p_perms->>'admin')::boolean, false), can_billview = coalesce((p_perms->>'billview')::boolean, false), can_debt = coalesce((p_perms->>'debt')::boolean, false) where user_id = v_id;
     else
       update profiles set can_request = v_role <> 'viewer', can_issue = v_role = 'issuer', can_act = v_role = 'issuer', can_actview = v_role = 'viewer', is_admin = v_role = 'issuer' where user_id = v_id;
     end if;
@@ -1378,8 +1380,8 @@ grant select on public.documents, public.document_items, public.loans,
 revoke all on function public.next_doc_no(text) from public, anon, authenticated;
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 revoke all on function public.set_role(uuid,text)                              from public, anon;
-revoke all on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean) from public, anon;
-grant execute on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean) to authenticated;
+revoke all on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean,boolean) from public, anon;
+grant execute on function public.set_perms(uuid,boolean,boolean,boolean,boolean,boolean,boolean,boolean) to authenticated;
 grant execute on function public.can_billview() to authenticated;
 grant execute on function public.is_admin(), public.can_request(), public.can_act(), public.can_actview(), public.act_editor() to authenticated;
 revoke all on function public.profile_update(text,text)                        from public, anon;
@@ -1588,5 +1590,281 @@ grant execute on function public.bill_save(bigint,date,text,text,text,text,text)
 grant execute on function public.bill_delete(bigint) to authenticated;
 grant execute on function public.bill_img_add(bigint,text) to authenticated;
 grant execute on function public.bill_img_delete(bigint) to authenticated;
+
+-- ============ v5.5 ติดตามหนี้สิน (ลูกค้าผ่อน / ใบหนี้ / รับชำระ) ============
+-- สิทธิ์: ติ๊ก “ติดตามหนี้สิน” (ดู + บันทึก) · ผู้ดูแลระบบเห็นด้วย
+alter table public.profiles add column if not exists can_debt boolean not null default false;
+create or replace function public.can_debt()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select can_debt or is_admin from profiles where user_id = auth.uid()), false)
+$$;
+
+create table if not exists public.debt_customers (
+  id              bigint generated always as identity primary key,
+  code            text unique,
+  name            text not null unique check (length(btrim(name)) between 1 and 160),
+  contact_status  text,                -- ติดต่อได้ / ติดต่อไม่ได้
+  account_status  text,                -- System lock / Not pay / ...
+  contract_status text,                -- ปรับสัญญา / เกิน 3 งวด / ...
+  pay_status      text,                -- ค้างชำระ / นัดชำระ
+  phone           text,
+  email           text,
+  note            text check (length(note) <= 2000),
+  credit_limit    numeric(14,2),
+  created_by      uuid default auth.uid(),
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now()
+);
+create table if not exists public.debt_invoices (
+  id          bigint generated always as identity primary key,
+  inv_no      text not null unique check (length(btrim(inv_no)) between 1 and 60),
+  inv_date    date not null,
+  customer_id bigint not null references public.debt_customers(id) on delete restrict,
+  description text,
+  amount      numeric(14,2) not null check (amount >= 0),
+  due_date    date,
+  state       text not null default 'active' check (state in ('active','draft','cancelled')),
+  note        text check (length(note) <= 2000),
+  created_by  uuid default auth.uid(),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists debt_inv_cust_idx on public.debt_invoices(customer_id);
+create table if not exists public.debt_payments (
+  id          bigint generated always as identity primary key,
+  ref         text,
+  pay_date    date not null,
+  invoice_id  bigint not null references public.debt_invoices(id) on delete restrict,
+  amount      numeric(14,2) not null check (amount > 0),
+  method      text,
+  kind        text not null default 'pay' check (kind in ('pay','credit')),  -- รับเงิน / ลดหนี้
+  note        text check (length(note) <= 1000),
+  by_name     text,
+  created_by  uuid default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+create index if not exists debt_pay_inv_idx on public.debt_payments(invoice_id, pay_date);
+insert into public.app_settings(key, value) values ('debt_lists', '{
+  "contact":["ติดต่อได้","ติดต่อไม่ได้"],
+  "account":["System lock","Not pay","ชำระยังไม่ดำเนินการ","pay sometimes"],
+  "contract":["ปรับสัญญา","ไม่ปรับสัญญา","เกิน 3 งวด","เกิน 1 งวด","อยู่ระหว่างนัดล็อคเครื่อง"],
+  "pay":["ค้างชำระ","นัดชำระ"],
+  "method":["โอน","เงินสด","พร้อมเพย์","ชำระเซเว่น"]}') on conflict (key) do nothing;
+
+create or replace function public.debt_lists()
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  return coalesce((select value from app_settings where key = 'debt_lists'), '{}'::jsonb);
+end $$;
+create or replace function public.debt_lists_set(p jsonb)
+returns void language plpgsql security definer set search_path = public as $$
+declare k text; v jsonb := '{}'::jsonb;
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  foreach k in array array['contact','account','contract','pay','method'] loop
+    v := v || jsonb_build_object(k, coalesce((select jsonb_agg(t order by i) from (
+      select left(btrim(x), 80) t, min(i) i from jsonb_array_elements_text(coalesce(p->k, '[]')) with ordinality a(x, i)
+      where btrim(x) <> '' group by 1 limit 60) s), '[]'::jsonb));
+  end loop;
+  -- ข้อความทวงถาม (ใช้ {ชื่อ} {ยอด} {เลขที่} {วันครบกำหนด} {วันเกิน})
+  v := v || jsonb_build_object('msg', left(coalesce(p->>'msg', (select value->>'msg' from app_settings where key = 'debt_lists'), ''), 2000));
+  insert into app_settings(key, value) values ('debt_lists', v) on conflict (key) do update set value = excluded.value;
+end $$;
+
+-- รหัสลูกค้าอัตโนมัติ C-200, C-201, ...
+create or replace function public.debt_next_code()
+returns text language sql security definer set search_path = public as $$
+  select 'C-' || lpad((greatest(199, coalesce(max(nullif(regexp_replace(code, '\D', '', 'g'), '')::int), 199)) + 1)::text, 3, '0')
+  from debt_customers where code ~ '^C-\d+$'
+$$;
+
+create or replace function public.debt_cust_save(p jsonb)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint := nullif(p->>'id', '')::bigint; v_name text := btrim(coalesce(p->>'name', ''));
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if v_name = '' then raise exception 'กรุณาใส่ชื่อลูกค้า'; end if;
+  if exists (select 1 from debt_customers where lower(name) = lower(v_name) and id is distinct from v_id) then raise exception 'มีชื่อลูกค้านี้แล้ว: %', v_name; end if;
+  if v_id is null then
+    insert into debt_customers(code, name, contact_status, account_status, contract_status, pay_status, phone, email, note, credit_limit)
+    values (debt_next_code(), left(v_name, 160), nullif(btrim(p->>'contact_status'), ''), nullif(btrim(p->>'account_status'), ''), nullif(btrim(p->>'contract_status'), ''),
+      nullif(btrim(p->>'pay_status'), ''), nullif(btrim(p->>'phone'), ''), nullif(btrim(p->>'email'), ''), nullif(btrim(p->>'note'), ''), nullif(p->>'credit_limit', '')::numeric)
+    returning id into v_id;
+  else
+    update debt_customers set name = left(v_name, 160),
+      contact_status = case when p ? 'contact_status' then nullif(btrim(p->>'contact_status'), '') else contact_status end,
+      account_status = case when p ? 'account_status' then nullif(btrim(p->>'account_status'), '') else account_status end,
+      contract_status = case when p ? 'contract_status' then nullif(btrim(p->>'contract_status'), '') else contract_status end,
+      pay_status = case when p ? 'pay_status' then nullif(btrim(p->>'pay_status'), '') else pay_status end,
+      phone = case when p ? 'phone' then nullif(btrim(p->>'phone'), '') else phone end,
+      email = case when p ? 'email' then nullif(btrim(p->>'email'), '') else email end,
+      note = case when p ? 'note' then nullif(btrim(p->>'note'), '') else note end,
+      credit_limit = case when p ? 'credit_limit' then nullif(p->>'credit_limit', '')::numeric else credit_limit end,
+      updated_at = now()
+    where id = v_id;
+    if not found then raise exception 'ไม่พบลูกค้า'; end if;
+  end if;
+  return v_id;
+end $$;
+create or replace function public.debt_cust_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if exists (select 1 from debt_invoices where customer_id = p_id) then raise exception 'ลูกค้านี้มีใบหนี้แล้ว ลบไม่ได้ (ยกเลิกใบหนี้แทน)'; end if;
+  delete from debt_customers where id = p_id;
+end $$;
+
+create or replace function public.debt_inv_save(p jsonb)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint := nullif(p->>'id', '')::bigint; v_no text := btrim(coalesce(p->>'inv_no', '')); v_c bigint := nullif(p->>'customer_id', '')::bigint;
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if v_no = '' then raise exception 'กรุณาใส่เลขที่ใบหนี้/สัญญา'; end if;
+  if nullif(p->>'inv_date', '') is null then raise exception 'กรุณาใส่วันที่'; end if;
+  if v_c is null or not exists (select 1 from debt_customers where id = v_c) then raise exception 'กรุณาเลือกลูกค้า'; end if;
+  if coalesce(nullif(p->>'amount', '')::numeric, -1) < 0 then raise exception 'ยอดหนี้ไม่ถูกต้อง'; end if;
+  if exists (select 1 from debt_invoices where inv_no = v_no and id is distinct from v_id) then raise exception 'เลขที่ % ซ้ำ', v_no; end if;
+  if v_id is null then
+    insert into debt_invoices(inv_no, inv_date, customer_id, description, amount, due_date, state, note)
+    values (v_no, (p->>'inv_date')::date, v_c, nullif(btrim(p->>'description'), ''), (p->>'amount')::numeric, nullif(p->>'due_date', '')::date,
+      coalesce(nullif(p->>'state', ''), 'active'), nullif(btrim(p->>'note'), ''))
+    returning id into v_id;
+  else
+    update debt_invoices set inv_no = v_no, inv_date = (p->>'inv_date')::date, customer_id = v_c, description = nullif(btrim(p->>'description'), ''),
+      amount = (p->>'amount')::numeric, due_date = nullif(p->>'due_date', '')::date, state = coalesce(nullif(p->>'state', ''), 'active'),
+      note = nullif(btrim(p->>'note'), ''), updated_at = now()
+    where id = v_id;
+    if not found then raise exception 'ไม่พบใบหนี้'; end if;
+  end if;
+  return v_id;
+end $$;
+-- เลื่อนวันนัดชำระอย่างเดียว (ใช้บ่อยตอนโทรตาม)
+create or replace function public.debt_inv_due(p_id bigint, p_due date, p_note text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  update debt_invoices set due_date = p_due, note = coalesce(nullif(btrim(p_note), ''), note), updated_at = now() where id = p_id;
+  if not found then raise exception 'ไม่พบใบหนี้'; end if;
+end $$;
+create or replace function public.debt_inv_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if exists (select 1 from debt_payments where invoice_id = p_id) then raise exception 'ใบนี้มีรับชำระแล้ว ลบไม่ได้ — เปลี่ยนสถานะเป็น “ยกเลิก” แทน'; end if;
+  delete from debt_invoices where id = p_id;
+end $$;
+
+create or replace function public.debt_pay_save(p jsonb)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_id bigint := nullif(p->>'id', '')::bigint; v_inv bigint := nullif(p->>'invoice_id', '')::bigint;
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if v_inv is null or not exists (select 1 from debt_invoices where id = v_inv) then raise exception 'กรุณาเลือกใบหนี้'; end if;
+  if nullif(p->>'pay_date', '') is null then raise exception 'กรุณาใส่วันที่รับ'; end if;
+  if coalesce(nullif(p->>'amount', '')::numeric, 0) <= 0 then raise exception 'ยอดรับต้องมากกว่า 0'; end if;
+  if v_id is null then
+    insert into debt_payments(ref, pay_date, invoice_id, amount, method, kind, note, by_name)
+    values (nullif(btrim(p->>'ref'), ''), (p->>'pay_date')::date, v_inv, (p->>'amount')::numeric, nullif(btrim(p->>'method'), ''),
+      coalesce(nullif(p->>'kind', ''), 'pay'), nullif(btrim(p->>'note'), ''), nullif(btrim(p->>'by_name'), ''))
+    returning id into v_id;
+  else
+    update debt_payments set ref = nullif(btrim(p->>'ref'), ''), pay_date = (p->>'pay_date')::date, invoice_id = v_inv, amount = (p->>'amount')::numeric,
+      method = nullif(btrim(p->>'method'), ''), kind = coalesce(nullif(p->>'kind', ''), 'pay'), note = nullif(btrim(p->>'note'), '')
+    where id = v_id;
+    if not found then raise exception 'ไม่พบรายการรับชำระ'; end if;
+  end if;
+  return v_id;
+end $$;
+create or replace function public.debt_pay_delete(p_id bigint)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  delete from debt_payments where id = p_id;
+end $$;
+
+-- นำเข้าจากไฟล์ Excel ระบบลูกหนี้ (ทำซ้ำได้ ไม่สร้างซ้ำ: ลูกค้าตามชื่อ · ใบตามเลขที่ · รับชำระตาม อ้างอิง+วันที่+ใบ+ยอด)
+create or replace function public.debt_import(p jsonb, p_by text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare r jsonb; v_c bigint; v_i bigint; nc int := 0; uc int := 0; ni int := 0; ui int := 0; np int := 0; sp int := 0; bad jsonb := '[]'::jsonb; v_code text;
+begin
+  if not can_debt() then raise exception 'ไม่มีสิทธิ์ติดตามหนี้สิน'; end if;
+  if jsonb_array_length(coalesce(p->'customers', '[]')) + jsonb_array_length(coalesce(p->'invoices', '[]')) + jsonb_array_length(coalesce(p->'payments', '[]')) > 20000 then
+    raise exception 'ข้อมูลมากเกินไปต่อครั้ง'; end if;
+  for r in select * from jsonb_array_elements(coalesce(p->'customers', '[]')) loop
+    continue when coalesce(btrim(r->>'name'), '') = '';
+    select id into v_c from debt_customers where lower(name) = lower(btrim(r->>'name'));
+    v_code := nullif(btrim(r->>'code'), '');
+    if v_code is not null and exists (select 1 from debt_customers where code = v_code and id is distinct from v_c) then v_code := null; end if;
+    if v_c is null then
+      insert into debt_customers(code, name, contact_status, account_status, contract_status, pay_status, phone, email, note, credit_limit)
+      values (coalesce(v_code, debt_next_code()), left(btrim(r->>'name'), 160), nullif(btrim(r->>'contact_status'), ''), nullif(btrim(r->>'account_status'), ''),
+        nullif(btrim(r->>'contract_status'), ''), nullif(btrim(r->>'pay_status'), ''), nullif(btrim(r->>'phone'), ''), nullif(btrim(r->>'email'), ''),
+        left(nullif(btrim(r->>'note'), ''), 2000), nullif(r->>'credit_limit', '')::numeric);
+      nc := nc + 1;
+    else
+      update debt_customers set code = coalesce(code, v_code),
+        contact_status = coalesce(nullif(btrim(r->>'contact_status'), ''), contact_status), account_status = coalesce(nullif(btrim(r->>'account_status'), ''), account_status),
+        contract_status = coalesce(nullif(btrim(r->>'contract_status'), ''), contract_status), pay_status = coalesce(nullif(btrim(r->>'pay_status'), ''), pay_status),
+        phone = coalesce(nullif(btrim(r->>'phone'), ''), phone), email = coalesce(nullif(btrim(r->>'email'), ''), email),
+        note = coalesce(left(nullif(btrim(r->>'note'), ''), 2000), note), updated_at = now() where id = v_c;
+      uc := uc + 1;
+    end if;
+  end loop;
+  for r in select * from jsonb_array_elements(coalesce(p->'invoices', '[]')) loop
+    continue when coalesce(btrim(r->>'inv_no'), '') = '';
+    select id into v_c from debt_customers where lower(name) = lower(btrim(coalesce(r->>'customer', '')));
+    if v_c is null then
+      if btrim(coalesce(r->>'customer', '')) = '' then bad := bad || jsonb_build_object('type', 'ใบหนี้', 'key', r->>'inv_no', 'why', 'ไม่มีชื่อลูกค้า'); continue; end if;
+      insert into debt_customers(code, name) values (debt_next_code(), left(btrim(r->>'customer'), 160)) returning id into v_c; nc := nc + 1;
+    end if;
+    if nullif(r->>'inv_date', '') is null or nullif(r->>'amount', '') is null then
+      bad := bad || jsonb_build_object('type', 'ใบหนี้', 'key', r->>'inv_no', 'why', 'ไม่มีวันที่หรือยอด'); continue; end if;
+    select id into v_i from debt_invoices where inv_no = btrim(r->>'inv_no');
+    if v_i is null then
+      insert into debt_invoices(inv_no, inv_date, customer_id, description, amount, due_date, state, note)
+      values (btrim(r->>'inv_no'), (r->>'inv_date')::date, v_c, nullif(btrim(r->>'description'), ''), (r->>'amount')::numeric, nullif(r->>'due_date', '')::date,
+        coalesce(nullif(r->>'state', ''), 'active'), left(nullif(btrim(r->>'note'), ''), 2000));
+      ni := ni + 1;
+    else
+      update debt_invoices set inv_date = (r->>'inv_date')::date, customer_id = v_c, description = coalesce(nullif(btrim(r->>'description'), ''), description),
+        amount = (r->>'amount')::numeric, due_date = coalesce(nullif(r->>'due_date', '')::date, due_date), state = coalesce(nullif(r->>'state', ''), state),
+        note = coalesce(left(nullif(btrim(r->>'note'), ''), 2000), note), updated_at = now() where id = v_i;
+      ui := ui + 1;
+    end if;
+  end loop;
+  for r in select * from jsonb_array_elements(coalesce(p->'payments', '[]')) loop
+    select id into v_i from debt_invoices where inv_no = btrim(coalesce(r->>'inv_no', ''));
+    if v_i is null then bad := bad || jsonb_build_object('type', 'รับชำระ', 'key', coalesce(r->>'ref', '') || ' ' || coalesce(r->>'inv_no', ''), 'why', 'ไม่พบเลขที่ใบหนี้'); continue; end if;
+    if nullif(r->>'pay_date', '') is null or coalesce(nullif(r->>'amount', '')::numeric, 0) <= 0 then
+      bad := bad || jsonb_build_object('type', 'รับชำระ', 'key', coalesce(r->>'ref', ''), 'why', 'ไม่มีวันที่หรือยอด'); continue; end if;
+    if exists (select 1 from debt_payments where invoice_id = v_i and pay_date = (r->>'pay_date')::date and amount = (r->>'amount')::numeric
+               and coalesce(ref, '') = coalesce(nullif(btrim(r->>'ref'), ''), '')) then sp := sp + 1; continue; end if;
+    insert into debt_payments(ref, pay_date, invoice_id, amount, method, kind, note, by_name)
+    values (nullif(btrim(r->>'ref'), ''), (r->>'pay_date')::date, v_i, (r->>'amount')::numeric, nullif(btrim(r->>'method'), ''),
+      coalesce(nullif(r->>'kind', ''), 'pay'), left(nullif(btrim(r->>'note'), ''), 1000), nullif(btrim(p_by), ''));
+    np := np + 1;
+  end loop;
+  return jsonb_build_object('cust_new', nc, 'cust_upd', uc, 'inv_new', ni, 'inv_upd', ui, 'pay_new', np, 'pay_skip', sp, 'bad', bad);
+end $$;
+
+alter table public.debt_customers enable row level security;
+alter table public.debt_invoices enable row level security;
+alter table public.debt_payments enable row level security;
+drop policy if exists "read debt_customers" on public.debt_customers;
+create policy "read debt_customers" on public.debt_customers for select to authenticated using (can_debt());
+drop policy if exists "read debt_invoices" on public.debt_invoices;
+create policy "read debt_invoices" on public.debt_invoices for select to authenticated using (can_debt());
+drop policy if exists "read debt_payments" on public.debt_payments;
+create policy "read debt_payments" on public.debt_payments for select to authenticated using (can_debt());
+revoke all on public.debt_customers, public.debt_invoices, public.debt_payments from anon, authenticated;
+grant select on public.debt_customers, public.debt_invoices, public.debt_payments to authenticated;
+do $$ declare f text; begin
+  foreach f in array array['can_debt()','debt_lists()','debt_lists_set(jsonb)','debt_next_code()','debt_cust_save(jsonb)','debt_cust_delete(bigint)',
+    'debt_inv_save(jsonb)','debt_inv_due(bigint,date,text)','debt_inv_delete(bigint)','debt_pay_save(jsonb)','debt_pay_delete(bigint)','debt_import(jsonb,text)'] loop
+    execute format('revoke all on function public.%s from public, anon', f);
+    execute format('grant execute on function public.%s to authenticated', f);
+  end loop;
+end $$;
 
 notify pgrst, 'reload schema';
