@@ -859,3 +859,35 @@ dialog.ddlgw.sm{width:min(96vw,640px)}
 .dbk>summary .n::before{content:"▸ ";color:var(--or-d)}.dbk[open]>summary .n::before{content:"▾ "}
 .dbk>summary{padding:9px 12px!important}
 @media (max-width:600px){.dbk summary b{grid-row:1;grid-column:3}.dbk summary .bar{grid-row:2;grid-column:2/4}}
+
+/* ===== v5.7 เลือกเดือนในภาพรวม ===== */
+.dmsel{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:0 0 12px}
+.dmsel .lb{font-weight:600;font-size:14px}
+.dmsel .rchips{margin:0}
+.dmsel input[type=month]{width:auto;margin:0;min-height:0;padding:7px 10px;font-size:14px}
+.dmsel .navm{width:auto;min-height:0;padding:6px 11px;margin:0;font-size:16px}
+.dmsel .asof{margin-left:auto;font-size:12.5px;color:var(--mut)}
+.vbar.sel i{background:var(--ink)!important}.vbar.sel span{color:var(--ink);font-weight:600}
+.dt tr.selrow td{background:var(--yl-t)}
+@media (max-width:600px){.dmsel .asof{margin-left:0;width:100%}}
+
+/* ===== v5.7 ธีมคริสต์มาส (ตกแต่งเท่านั้น ไม่บังการกด · ไม่ติดตอนพิมพ์) ===== */
+body.xmas .top{background:linear-gradient(180deg,#151413 0%,#1c1a18 100%)}
+body.xmas .top::after{content:"";position:absolute;left:0;right:0;bottom:-7px;height:12px;pointer-events:none;
+  background:radial-gradient(circle at 6px 4px,#ff4d3d 3px,transparent 3.6px) 0 0/48px 12px,
+             radial-gradient(circle at 18px 7px,#ffc61a 3px,transparent 3.6px) 0 0/48px 12px,
+             radial-gradient(circle at 30px 4px,#2fbf71 3px,transparent 3.6px) 0 0/48px 12px,
+             radial-gradient(circle at 42px 7px,#ff9640 3px,transparent 3.6px) 0 0/48px 12px;
+  filter:drop-shadow(0 0 3px rgba(255,200,80,.55));animation:xmasTwinkle 2.4s ease-in-out infinite}
+body.xmas .top h1::after{content:"🎄";font-size:20px;margin-left:-2px;filter:drop-shadow(0 0 4px rgba(47,191,113,.5))}
+@keyframes xmasTwinkle{0%,100%{opacity:1}50%{opacity:.55}}
+#snow{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden}
+#snow i{position:absolute;top:-24px;color:#fff;font-style:normal;text-shadow:0 0 3px rgba(140,160,190,.75);animation:xmasFall linear infinite;will-change:transform}
+@keyframes xmasFall{0%{transform:translate3d(0,-24px,0) rotate(0)}50%{transform:translate3d(18px,50vh,0) rotate(180deg)}100%{transform:translate3d(-8px,104vh,0) rotate(360deg)}}
+body.xmas .dhead,body.xmas .news-hero,body.xmas .pub-hero{position:relative;overflow:hidden}
+body.xmas .dhead::after{content:"❄ ❅ ❆";position:absolute;right:220px;top:8px;font-size:30px;letter-spacing:14px;color:rgba(255,255,255,.08);pointer-events:none}
+body.xmas .dhead small::before{content:"🎄 ";}
+body.xmas .xmas-set h2{color:#c8371d}
+@media (max-width:600px){body.xmas .dhead::after{right:12px;top:4px;font-size:22px}}
+@media (prefers-reduced-motion:reduce){#snow{display:none}body.xmas .top::after{animation:none}}
+@media print{#snow{display:none!important}body.xmas .top::after{display:none}}

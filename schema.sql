@@ -1863,6 +1863,10 @@ begin
       if btrim(coalesce(r->>'customer', '')) = '' then bad := bad || jsonb_build_object('type', 'ใบหนี้', 'key', r->>'inv_no', 'why', 'ไม่มีชื่อลูกค้า'); continue; end if;
       insert into debt_customers(code, name) values (debt_next_code(), left(btrim(r->>'customer'), 160)) returning id into v_c; nc := nc + 1;
     end if;
+    -- วันที่ออกผิดรูป (ปีก่อน 1990) → ใช้วันครบกำหนดแทน
+    if nullif(r->>'inv_date', '') is not null and extract(year from (r->>'inv_date')::date) < 1990 then
+      r := jsonb_set(r, '{inv_date}', coalesce(to_jsonb(nullif(r->>'due_date', '')), 'null'::jsonb));
+    end if;
     if nullif(r->>'inv_date', '') is null or nullif(r->>'amount', '') is null then
       bad := bad || jsonb_build_object('type', 'ใบหนี้', 'key', r->>'inv_no', 'why', 'ไม่มีวันที่หรือยอด'); continue; end if;
     select id into v_i from debt_invoices where inv_no = btrim(r->>'inv_no');

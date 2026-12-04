@@ -16,7 +16,7 @@ const REQ_CLS = { PENDING: 'warn', ISSUED: 'ok', CANCELLED: '' };
 const MOVE_T = { REG: 'ลง IMEI ของเดิม', SOLD: 'ขาย (ไม่คืนสต็อก)', INIT: 'ยอดเริ่มต้น', IN: 'รับเข้า', OUT: 'ตัดออก', SET: 'ตรวจนับ', ISSUE: 'จ่าย', RETURN: 'รับคืน' };
 const ROLE_T = { requester: 'ผู้เบิก', issuer: 'ผู้จ่ายเบิก', viewer: 'ผู้ดู Activate' };
 const DRAFT_KEY = 'draft-v2';
-const APP_VER = '5.6.1';
+const APP_VER = '5.7.0';
 // เข้าระบบด้วย ID: ระบบแปลง ID เป็นอีเมลภายใน (ไม่มีการส่งอีเมลจริง) · พิมพ์อีเมลเต็มก็ยังใช้ได้ (บัญชีเดิม)
 const ID_DOMAIN = 'loan.local';
 const toEmail = id => { id = String(id || '').trim(); return id.includes('@') ? id.toLowerCase() : id.toLowerCase() + '@' + ID_DOMAIN; };
@@ -1445,6 +1445,7 @@ async function pubCheck(id) {
   } catch (e) { [a.checked_by, a.checked_at] = old; renderActs(); toast(errMsg(e), true); }
 }
 function renderPublic() {
+  applyXmas();
   document.body.classList.add('noauth', 'public');
   const p = state.pub;
   $('#app').innerHTML = !p ? '<p class="muted center" style="margin-top:40px">กำลังโหลด...</p>'
@@ -1494,8 +1495,24 @@ function viewHistory() {
     <div id="histList">${historyListHtml()}</div>`;
 }
 
+/* ---------- ธีมคริสต์มาส (อัตโนมัติ 1 ธ.ค. – 6 ม.ค. · ปิด/เปิดเองได้ในตั้งค่า · เก็บในเครื่องนี้) ---------- */
+const xmasSeason = () => { const d = new Date(), m = d.getMonth() + 1; return m === 12 || (m === 1 && d.getDate() <= 6); };
+const xmasPref = () => { try { return localStorage.getItem('xmas') || 'auto'; } catch { return state.xmasMem || 'auto'; } };
+const xmasOn = () => { const p = xmasPref(); return p === 'on' || (p === 'auto' && xmasSeason()); };
+function applyXmas() {
+  const on = xmasOn(); document.body.classList.toggle('xmas', on);
+  let s = document.getElementById('snow');
+  if (on && !s) {
+    s = document.createElement('div'); s.id = 'snow'; s.setAttribute('aria-hidden', 'true');
+    s.innerHTML = Array.from({ length: 26 }, (_, i) => `<i style="left:${(i * 37 + 5) % 100}%;animation-delay:-${(i * 7) % 15}s;animation-duration:${11 + (i * 13) % 9}s;font-size:${9 + (i * 5) % 10}px;opacity:${(.35 + ((i * 3) % 5) / 10).toFixed(2)}">${i % 3 ? '❄' : '•'}</i>`).join('');
+    document.body.appendChild(s);
+  } else if (!on && s) s.remove();
+}
 function viewSettings() {
-  return errBanner() + `<section class="card"><h2>ผู้ใช้งาน</h2>
+  const xp = xmasPref();
+  return errBanner() + `<section class="card xmas-set"><h2>ธีม 🎄</h2><p class="hint" style="margin:0 0 8px">ธีมคริสต์มาส: หิมะ + ไฟประดับ (เปิดอัตโนมัติ 1 ธ.ค. – 6 ม.ค.) · ตั้งค่าเฉพาะเครื่องนี้</p>
+    <div class="seg seg3">${[['auto', 'อัตโนมัติ'], ['on', 'เปิด'], ['off', 'ปิด']].map(([k, t]) => `<button data-act="xmasSet" data-v="${k}" class="${xp === k ? 'on' : ''}">${t}</button>`).join('')}</div></section>
+  <section class="card"><h2>ผู้ใช้งาน</h2>
     <p class="muted" style="margin-bottom:8px">ID <b class="code">${esc(state.me.username || showId(state.session?.user?.email) || '-')}</b> · สิทธิ์ ${PERM_T.filter(([k]) => P()[k]).map(([, t]) => `<span class="badge ${t === 'ผู้ดูแล' ? 'warn' : ''}">${t}</span>`).join(' ') || '<span class="badge err">ไม่มีสิทธิ์</span>'}</p>
     <div class="row" style="margin:0"><label style="margin:0">ชื่อ-นามสกุล<input id="meName" value="${esc(state.me.name)}"></label><label style="margin:0">แผนก / งาน<input id="meDept" value="${esc(state.me.dept)}"></label></div>
     <button data-act="saveMe" style="width:100%;margin:10px 0">บันทึกชื่อ/แผนก</button>
@@ -1831,49 +1848,72 @@ function renderDebt() { if (state.view !== 'debt') return; const y = window.scro
 function renderDBody() { const b = $('#dBody'); if (!b) return renderDebt(); const t = state.debtTab || 'dash'; b.innerHTML = ({ dash: dDashHtml, col: dColHtml, cust: dCustHtml, inv: dInvHtml, pay: dPayHtml, set: dSetHtml })[t](); }
 
 /* ---------- ภาพรวม ---------- */
+// ภาพ ณ วันที่ (เหมือน “วันที่รายงาน” ใน Excel): นับเฉพาะใบที่ออกแล้วและรับชำระที่เกิดขึ้นถึงวันนั้น
+function dSnap(asOf) {
+  const D = state.debt, t = todayISO();
+  if (!asOf || asOf >= t) return { inv: D.inv, pay: D.pay, asOf: t, now: true };
+  const pay = D.pay.filter(p => p.pay_date <= asOf), paid = new Map(); pay.forEach(p => paid.set(p.invoice_id, (paid.get(p.invoice_id) || 0) + Number(p.amount)));
+  const inv = D.inv.filter(i => i.inv_date <= asOf).map(i => { const live = i.state === 'active', pd = Math.round((paid.get(i.id) || 0) * 100) / 100, bal = live ? Math.round((Number(i.amount) - pd) * 100) / 100 : 0;
+    const over = live && bal > 0.01 && i.due_date && i.due_date < asOf ? daysBetween(i.due_date, asOf) : 0;
+    return { ...i, paid: pd, bal, over, st: !live ? i.state : bal <= 0.01 ? 'paid' : over > 0 ? 'overdue' : 'open', bucket: bal > 0.01 ? (!i.due_date ? 9 : over <= 0 ? 0 : over <= 30 ? 1 : over <= 60 ? 2 : over <= 90 ? 3 : 4) : null }; });
+  return { inv, pay, asOf, now: false };
+}
+const dMonthEnd = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo, 0).toLocaleDateString('sv-SE'); };
+const dMonthTH = (m, long) => new Date(m + '-01T00:00:00').toLocaleDateString('th-TH', { month: long ? 'long' : 'short', year: long ? 'numeric' : '2-digit' });
+const dAddM = (m, k) => { const d = new Date(m + '-01T00:00:00'); d.setMonth(d.getMonth() + k); return d.toLocaleDateString('sv-SE').slice(0, 7); };
 function dDashHtml() {
-  const D = state.debt, today = todayISO(), mon = today.slice(0, 7);
-  const live = D.inv.filter(i => i.state === 'active'), openI = live.filter(i => i.bal > 0.01), overI = openI.filter(i => i.over > 0);
+  const D = state.debt, today = todayISO(), curM = today.slice(0, 7), sel = state.dDM || '';
+  const asOf = sel ? (sel >= curM ? today : dMonthEnd(sel)) : today, S = dSnap(asOf), aA = S.now ? '' : asOf;
+  const live = S.inv.filter(i => i.state === 'active'), openI = live.filter(i => i.bal > 0.01), overI = openI.filter(i => i.over > 0);
   const bal = openI.reduce((a, i) => a + i.bal, 0), over = overI.reduce((a, i) => a + i.bal, 0);
-  const payM = D.pay.filter(p => p.pay_date.slice(0, 7) === mon), payMA = payM.reduce((a, p) => a + Number(p.amount), 0);
-  const credit = D.cust.reduce((a, c) => a + c.credit, 0), owing = D.cust.filter(c => c.bal > 0.01).length;
-  const penRows = D.pay.filter(p => Number(p.penalty) > 0), penAll = penRows.reduce((a, p) => a + Number(p.penalty), 0);
+  const payM = sel ? S.pay.filter(p => p.pay_date.slice(0, 7) === sel) : S.pay, payMA = payM.reduce((a, p) => a + Number(p.amount), 0);
+  const newI = sel ? live.filter(i => String(i.inv_date).slice(0, 7) === sel) : live;
+  const custBal = new Map(); live.forEach(i => custBal.set(i.customer_id, (custBal.get(i.customer_id) || 0) + i.bal));
+  const owing = [...custBal.values()].filter(v => v > 0.01).length, credit = live.reduce((a, i) => a + (i.bal < -0.01 ? -i.bal : 0), 0);
+  const penBase = S.pay.filter(p => Number(p.penalty) > 0), penSel = sel ? penBase.filter(p => p.pay_date.slice(0, 7) === sel) : penBase, penA = penSel.reduce((a, p) => a + Number(p.penalty), 0);
   const total = live.reduce((a, i) => a + Number(i.amount), 0), paidAll = live.reduce((a, i) => a + Math.min(i.paid, Number(i.amount)), 0);
   const B = [['ยังไม่ครบกำหนด', 0], ['เกิน 1–30 วัน', 1], ['31–60 วัน', 2], ['61–90 วัน', 3], ['เกิน 90 วัน', 4], ['ไม่มีวันครบกำหนด', 9]]
     .map(([l, k]) => { const r = openI.filter(i => i.bucket === k); return { l, k, n: r.length, a: r.reduce((x, i) => x + i.bal, 0) }; }).filter(b => b.n || b.k <= 4);
   const maxB = Math.max(1, ...B.map(b => b.a));
-  // รับชำระ 6 เดือนล่าสุด
-  const months = []; { const d = new Date(today + 'T00:00:00'); d.setDate(1); for (let k = 5; k >= 0; k--) { const x = new Date(d); x.setMonth(d.getMonth() - k); months.push(x.toLocaleDateString('sv-SE').slice(0, 7)); } }
+  const endM = sel || curM, months = [5, 4, 3, 2, 1, 0].map(k => dAddM(endM, -k));
   const mSum = months.map(m => D.pay.filter(p => p.pay_date.slice(0, 7) === m).reduce((a, p) => a + Number(p.amount), 0)), mMax = Math.max(1, ...mSum);
   const top = [...overI].sort((a, b) => b.over - a.over || b.bal - a.bal).slice(0, 10);
-  const soon = openI.filter(i => i.due_date && i.due_date >= today && daysBetween(today, i.due_date) <= 7).sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 12);
+  const soon = openI.filter(i => i.due_date && i.due_date >= asOf && daysBetween(asOf, i.due_date) <= 7).sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 12);
   const grp = (f, title) => { const m = new Map(); D.cust.forEach(c => { const k = c[f] || 'ไม่ระบุ'; const v = m.get(k) || { n: 0, a: 0 }; v.n++; v.a += c.bal; m.set(k, v); });
     const rows = [...m].sort((a, b) => b[1].n - a[1].n), mx = Math.max(1, ...rows.map(r => r[1].n));
-    return `<section class="card dcard"><h3>${title}</h3><div class="hbars">${rows.map(([k, v]) => `<button class="hbar" data-act="dPickCust" data-f="${f}" data-v="${esc(k)}" title="${esc(k)}: ${v.n} ราย · คงเหลือ ${baht(v.a)} บาท">
+    return `<section class="card dcard"><h3>${title}${sel ? ' <small class="muted">(สถานะปัจจุบัน)</small>' : ''}</h3><div class="hbars">${rows.map(([k, v]) => `<button class="hbar" data-act="dPickCust" data-f="${f}" data-v="${esc(k)}" title="${esc(k)}: ${v.n} ราย · คงเหลือ ${baht(v.a)} บาท">
       <span class="hb-l">${esc(k)}</span><span class="hb-t"><i style="width:${Math.max(3, v.n / mx * 100)}%"></i></span><span class="hb-n">${v.n}<small>${baht(Math.round(v.a))}</small></span></button>`).join('')}</div></section>`; };
-  return `<div class="dkpis">
-      <div class="kpi tap" data-act="dBreak" data-k="bal"><b>${baht(Math.round(bal))}</b><span>ลูกหนี้คงเหลือ (บาท) · ${num(openI.length)} ใบ</span><i class="go">ดูรายคน ›</i></div>
-      <div class="kpi warn tap" data-act="dBreak" data-k="over"><b>${baht(Math.round(over))}</b><span>เกินกำหนด (บาท) · ${num(overI.length)} ใบ</span><i class="go">ดูรายคน ›</i></div>
-      <div class="kpi ok tap" data-act="dBreak" data-k="pay" data-m="${mon}"><b>${baht(Math.round(payMA))}</b><span>รับชำระเดือนนี้ · ${num(payM.length)} รายการ</span><i class="go">ดูรายคน ›</i></div>
-      <div class="kpi"><b>${num(owing)}<small>/${num(D.cust.length)}</small></b><span>ลูกค้าที่ยังค้าง</span></div>
+  const L = sel ? `เดือน${dMonthTH(sel)}` : 'ทั้งหมด';
+  const picker = `<div class="dmsel"><span class="lb">ดูภาพรวม</span><div class="rchips">
+      <button class="rchip ${!sel ? 'on' : ''}" data-act="dDM" data-m="">ทั้งหมด</button><button class="rchip ${sel === curM ? 'on' : ''}" data-act="dDM" data-m="${curM}">เดือนนี้</button><button class="rchip ${sel === dAddM(curM, -1) ? 'on' : ''}" data-act="dDM" data-m="${dAddM(curM, -1)}">เดือนก่อน</button></div>
+      ${sel ? `<button class="sm ghost navm" data-act="dDM" data-m="${dAddM(sel, -1)}" title="เดือนก่อนหน้า">‹</button>` : ''}<input type="month" data-bind="dDM" value="${sel}" max="${curM}" aria-label="เลือกเดือน">${sel && sel < curM ? `<button class="sm ghost navm" data-act="dDM" data-m="${dAddM(sel, 1)}" title="เดือนถัดไป">›</button>` : ''}
+      <span class="asof">${sel ? `${dMonthTH(sel, true)} · ยอดคงเหลือ ณ ${dateTH(asOf)}` : `ทุกเดือน · ยอดคงเหลือ ณ วันนี้ ${dateTH(today)}`}</span></div>`;
+  return `${picker}<div class="dkpis">
+      <div class="kpi tap" data-act="dBreak" data-k="bal" data-a="${aA}"><b>${baht(Math.round(bal))}</b><span>ลูกหนี้คงเหลือ ณ ${S.now ? 'วันนี้' : dateTH(asOf)} · ${num(openI.length)} ใบ</span><i class="go">ดูรายคน ›</i></div>
+      <div class="kpi warn tap" data-act="dBreak" data-k="over" data-a="${aA}"><b>${baht(Math.round(over))}</b><span>เกินกำหนด · ${num(overI.length)} ใบ</span><i class="go">ดูรายคน ›</i></div>
+      <div class="kpi ok tap" data-act="dBreak" data-k="pay" data-m="${sel}"><b>${baht(Math.round(payMA))}</b><span>รับชำระ${L} · ${num(payM.length)} รายการ</span><i class="go">ดูรายคน ›</i></div>
+      <div class="kpi pen tap" data-act="dBreak" data-k="pen" data-m="${sel}"><b>${baht(penA)}</b><span>ค่าปรับ${L} · ${num(penSel.length)} รายการ</span><i class="go">ดูรายคน ›</i></div>
+      ${sel ? `<div class="kpi tap" data-act="dBreak" data-k="newi" data-m="${sel}"><b>${num(newI.length)}</b><span>ใบหนี้ใหม่ในเดือน · ${baht(Math.round(newI.reduce((a, i) => a + Number(i.amount), 0)))} บาท</span><i class="go">ดูรายคน ›</i></div>` : ''}
+      <div class="kpi"><b>${num(owing)}<small>/${num(custBal.size)}</small></b><span>ลูกค้าที่ยังค้าง</span></div>
       <div class="kpi"><b>${total ? Math.round(paidAll / total * 100) : 0}%</b><span>เก็บได้แล้ว ${baht(Math.round(paidAll))} จาก ${baht(Math.round(total))}</span></div>
-      <div class="kpi pen tap" data-act="dBreak" data-k="pen"><b>${baht(penAll)}</b><span>ค่าปรับทั้งหมด · ${num(penRows.length)} รายการ</span><i class="go">ดูรายคน ›</i></div>
       ${credit > 0.01 ? `<div class="kpi"><b>${baht(Math.round(credit))}</b><span>จ่ายเกิน (เครดิตลูกค้า)</span></div>` : ''}</div>
     <div class="dgrid">
-      <section class="card dcard"><h3>อายุหนี้ (Aging)</h3><p class="hint" style="margin:0 0 8px">ยอดคงเหลือแยกตามจำนวนวันที่เกินกำหนด · แตะเพื่อดูใบหนี้</p>
-        <div class="hbars">${B.map(b => `<button class="hbar ${b.k >= 3 && b.k < 9 ? 'hot' : ''}" data-act="dPickInv" data-b="${b.k}" title="${b.l}: ${b.n} ใบ · ${baht(b.a)} บาท">
-          <span class="hb-l">${b.l}</span><span class="hb-t"><i style="width:${b.a ? Math.max(3, b.a / maxB * 100) : 0}%"></i></span><span class="hb-n">${baht(Math.round(b.a))}<small>${b.n} ใบ · ${bal ? Math.round(b.a / bal * 100) : 0}%</small></span></button>`).join('')}</div></section>
-      <section class="card dcard"><h3>รับชำระ 6 เดือนล่าสุด</h3>
-        <p class="hint" style="margin:0 0 4px">แตะแท่งเพื่อดูว่ารับจากใครบ้าง</p><div class="vbars dm" style="--n:6">${months.map((m, k) => `<div class="vbar ${mSum[k] ? 'tap' : ''}" ${mSum[k] ? `data-act="dBreak" data-k="pay" data-m="${m}"` : ''} title="${m}: ${baht(mSum[k])} บาท">${mSum[k] ? `<em>${baht(Math.round(mSum[k] / 1000 * 10) / 10)}k</em>` : ''}<i style="height:${mSum[k] ? Math.max(4, mSum[k] / mMax * 86) : 0}%"></i><span>${new Date(m + '-01T00:00:00').toLocaleDateString('th-TH', { month: 'short', year: '2-digit' })}</span></div>`).join('')}</div></section>
-      ${dPenCardHtml(penRows, penAll)}
-      <section class="card dcard"><h3>พยากรณ์เงินเข้า</h3><p class="hint" style="margin:0 0 8px">จากวันครบกำหนดของใบที่ยังค้าง (ไม่ใช่พฤติกรรมจ่ายจริง)</p>${(() => { const F = dForecast(), mx = Math.max(1, ...F.map(f => f[1]));
+      <section class="card dcard"><h3>อายุหนี้ (Aging)${S.now ? '' : ` <small class="muted">ณ ${dateTH(asOf)}</small>`}</h3><p class="hint" style="margin:0 0 8px">ยอดคงเหลือแยกตามจำนวนวันที่เกินกำหนด${S.now ? ' · แตะเพื่อดูใบหนี้' : ''}</p>
+        <div class="hbars">${B.map(b => `<${S.now ? 'button' : 'div'} class="hbar ${b.k >= 3 && b.k < 9 ? 'hot' : ''}" ${S.now ? `data-act="dPickInv" data-b="${b.k}"` : ''} title="${b.l}: ${b.n} ใบ · ${baht(b.a)} บาท">
+          <span class="hb-l">${b.l}</span><span class="hb-t"><i style="width:${b.a ? Math.max(3, b.a / maxB * 100) : 0}%"></i></span><span class="hb-n">${baht(Math.round(b.a))}<small>${b.n} ใบ · ${bal ? Math.round(b.a / bal * 100) : 0}%</small></span></${S.now ? 'button' : 'div'}>`).join('')}</div></section>
+      <section class="card dcard"><h3>รับชำระรายเดือน <small class="muted">${dMonthTH(months[0])} – ${dMonthTH(months[5])}</small></h3>
+        <p class="hint" style="margin:0 0 4px">แตะแท่งเพื่อดูว่ารับจากใครบ้าง · ${months.map((m, k) => mSum[k]).some(Boolean) ? `รวม 6 เดือน ${baht(mSum.reduce((a, b) => a + b, 0))} บาท` : ''}</p><div class="vbars dm" style="--n:6">${months.map((m, k) => `<div class="vbar ${mSum[k] ? 'tap' : ''} ${m === sel ? 'sel' : ''}" ${mSum[k] ? `data-act="dBreak" data-k="pay" data-m="${m}"` : ''} title="${m}: ${baht(mSum[k])} บาท">${mSum[k] ? `<em>${mSum[k] >= 10000 ? baht(Math.round(mSum[k] / 100) / 10) + 'k' : baht(Math.round(mSum[k]))}</em>` : ''}<i style="height:${mSum[k] ? Math.max(4, mSum[k] / mMax * 86) : 0}%"></i><span>${dMonthTH(m)}</span></div>`).join('')}</div>
+        <div class="dtw" style="margin-top:34px"><table class="dt"><thead><tr><th>เดือน</th><th class="r">รายการ</th><th class="r">รับชำระ</th><th class="r">ค่าปรับ</th><th></th></tr></thead><tbody>${months.slice().reverse().map(m => { const r = D.pay.filter(p => p.pay_date.slice(0, 7) === m);
+          return `<tr class="${m === sel ? 'selrow' : ''}"><td>${dMonthTH(m, true)}</td><td class="r">${num(r.length)}</td><td class="r b">${baht(r.reduce((a, p) => a + Number(p.amount), 0))}</td><td class="r">${baht(r.reduce((a, p) => a + Number(p.penalty || 0), 0))}</td><td class="r">${r.length ? `<button class="sm ghost" data-act="dBreak" data-k="pay" data-m="${m}">รายคน ›</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div></section>
+      ${dPenCardHtml(penBase, sel)}
+      <section class="card dcard"><h3>พยากรณ์เงินเข้า${S.now ? '' : ` <small class="muted">นับจาก ${dateTH(asOf)}</small>`}</h3><p class="hint" style="margin:0 0 8px">จากวันครบกำหนดของใบที่ยังค้าง (ไม่ใช่พฤติกรรมจ่ายจริง)</p>${(() => { const F = dForecast(S.inv, asOf), mx = Math.max(1, ...F.map(f => f[1]));
         return `<div class="hbars">${F.filter((f, k) => f[1] || k < 6).map(([l, a], k) => `<div class="hbar ${k === 0 ? 'hot' : ''}" title="${l}: ${baht(a)} บาท"><span class="hb-l">${l}</span><span class="hb-t"><i style="width:${a ? Math.max(3, a / mx * 100) : 0}%"></i></span><span class="hb-n">${baht(Math.round(a))}</span></div>`).join('')}</div>`; })()}</section>
-      <section class="card dcard"><h3>ตรวจความถูกต้อง</h3>${dChecks().map(c => `<div class="dchk ${c.sev}"><b>${c.sev === 'ok' ? '✓' : c.sev === 'err' ? '!' : 'ⓘ'}</b><span>${esc(c.label)}${c.n ? ` <b>${num(c.n)}</b>` : ''}${c.n && c.hint ? `<small>${esc(c.hint)}</small>` : ''}</span></div>`).join('')}</section>
-      <section class="card dcard span2"><h3>ค้างนานสุด · ควรตามก่อน <button class="sm ghost" data-act="dTab" data-t="col" style="float:right;width:auto;min-height:0;padding:4px 10px">ไปคิวติดตาม →</button></h3>${top.length ? `<div class="dtw"><table class="dt"><thead><tr><th>#</th><th>ลูกค้า</th><th>โทร</th><th>สถานะบัญชี</th><th class="r">คงเหลือ</th><th class="r">เกิน (วัน)</th><th>ครบกำหนด</th><th></th></tr></thead><tbody>
+      <section class="card dcard"><h3>ตรวจความถูกต้อง <small class="muted">(ข้อมูลปัจจุบัน)</small></h3>${dChecks().map(c => `<div class="dchk ${c.sev}"><b>${c.sev === 'ok' ? '✓' : c.sev === 'err' ? '!' : 'ⓘ'}</b><span>${esc(c.label)}${c.n ? ` <b>${num(c.n)}</b>` : ''}${c.n && c.hint ? `<small>${esc(c.hint)}</small>` : ''}</span></div>`).join('')}</section>
+      <section class="card dcard span2"><h3>ค้างนานสุด · ควรตามก่อน${S.now ? '' : ` <small class="muted">ณ ${dateTH(asOf)}</small>`} <button class="sm ghost" data-act="dTab" data-t="col" style="float:right;width:auto;min-height:0;padding:4px 10px">ไปคิวติดตาม →</button></h3>${top.length ? `<div class="dtw"><table class="dt"><thead><tr><th>#</th><th>ลูกค้า</th><th>โทร</th><th>สถานะบัญชี</th><th class="r">คงเหลือ</th><th class="r">เกิน (วัน)</th><th>ครบกำหนด</th><th></th></tr></thead><tbody>
         ${top.map((i, k) => `<tr><td class="n">${k + 1}</td><td><button class="lnk" data-act="dCustOpen" data-id="${i.customer_id}">${esc(i.cust?.name)}</button></td><td>${telLink(i.cust?.phone)}</td><td>${esc(i.cust?.account_status || '')}</td>
-          <td class="r b">${baht(i.bal)}</td><td class="r"><span class="dday">${i.over}</span></td><td>${dateTH(i.due_date)}</td><td class="r"><button class="sm" data-act="dPayNew" data-inv="${i.id}">รับชำระ</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ไม่มีใบเกินกำหนด 🎉</p>'}</section>
-      <section class="card dcard span2"><h3>ครบกำหนดใน 7 วันนี้</h3>${soon.length ? `<div class="dtw"><table class="dt"><thead><tr><th>ครบกำหนด</th><th>ลูกค้า</th><th>โทร</th><th>เลขที่</th><th class="r">คงเหลือ</th><th></th></tr></thead><tbody>
-        ${soon.map(i => `<tr><td>${dateTH(i.due_date)}${i.due_date === today ? ' <span class="dst s-overdue">วันนี้</span>' : ''}</td><td><button class="lnk" data-act="dCustOpen" data-id="${i.customer_id}">${esc(i.cust?.name)}</button></td><td>${telLink(i.cust?.phone)}</td><td class="code">${esc(i.inv_no)}</td><td class="r b">${baht(i.bal)}</td><td class="r"><button class="sm" data-act="dPayNew" data-inv="${i.id}">รับชำระ</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ไม่มีใบที่ครบกำหนดในสัปดาห์นี้</p>'}</section>
+          <td class="r b">${baht(i.bal)}</td><td class="r"><span class="dday">${i.over}</span></td><td>${dateTH(i.due_date)}</td><td class="r">${S.now ? `<button class="sm" data-act="dPayNew" data-inv="${i.id}">รับชำระ</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ไม่มีใบเกินกำหนด 🎉</p>'}</section>
+      <section class="card dcard span2"><h3>ครบกำหนดใน 7 วัน${S.now ? 'นี้' : ` นับจาก ${dateTH(asOf)}`}</h3>${soon.length ? `<div class="dtw"><table class="dt"><thead><tr><th>ครบกำหนด</th><th>ลูกค้า</th><th>โทร</th><th>เลขที่</th><th class="r">คงเหลือ</th><th></th></tr></thead><tbody>
+        ${soon.map(i => `<tr><td>${dateTH(i.due_date)}${i.due_date === today ? ' <span class="dst s-overdue">วันนี้</span>' : ''}</td><td><button class="lnk" data-act="dCustOpen" data-id="${i.customer_id}">${esc(i.cust?.name)}</button></td><td>${telLink(i.cust?.phone)}</td><td class="code">${esc(i.inv_no)}</td><td class="r b">${baht(i.bal)}</td><td class="r">${S.now ? `<button class="sm" data-act="dPayNew" data-inv="${i.id}">รับชำระ</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ไม่มีใบที่ครบกำหนดในช่วงนี้</p>'}</section>
       ${grp('account_status', 'สถานะบัญชี')}${grp('contract_status', 'สถานะสัญญา')}${grp('pay_status', 'การชำระ')}${grp('contact_status', 'การติดต่อ')}
     </div>`;
 }
@@ -1954,19 +1994,21 @@ const D_BK = {
     row: p => [dateTH(p.pay_date), p.inv?.inv_no || '', `รับ ${baht(p.amount)}${p.note ? ' · ' + p.note : ''}`] , rh: ['วันที่', 'เลขที่ใบ', 'รายละเอียด'] },
   pay: { t: 'รับชำระ', col: 'รับชำระ', src: m => state.debt.pay.filter(p => !m || p.pay_date.slice(0, 7) === m), val: p => Number(p.amount), cust: p => p.cust,
     row: p => [dateTH(p.pay_date), p.inv?.inv_no || '', [p.method, Number(p.penalty) ? `ค่าปรับ ${baht(p.penalty)}` : '', p.note].filter(Boolean).join(' · ')], rh: ['วันที่', 'เลขที่ใบ', 'รายละเอียด'] },
-  bal: { t: 'ลูกหนี้คงเหลือ', col: 'คงเหลือ', src: () => state.debt.inv.filter(i => i.bal > 0.01), val: i => i.bal, cust: i => i.cust,
+  newi: { t: 'ใบหนี้ใหม่', col: 'ยอดหนี้', src: m => state.debt.inv.filter(i => i.state === 'active' && (!m || String(i.inv_date).slice(0, 7) === m)), val: i => Number(i.amount), cust: i => i.cust,
+    row: i => [i.inv_no, dateTH(i.inv_date), dateTH(i.due_date)], rh: ['เลขที่ใบ', 'วันที่ออก', 'ครบกำหนด'] },
+  bal: { t: 'ลูกหนี้คงเหลือ', col: 'คงเหลือ', src: (m, a) => dSnap(a).inv.filter(i => i.bal > 0.01), val: i => i.bal, cust: i => i.cust,
     row: i => [i.inv_no, dateTH(i.due_date), i.over ? `เกิน ${i.over} วัน` : 'ยังไม่ครบกำหนด'], rh: ['เลขที่ใบ', 'ครบกำหนด', 'สถานะ'] },
-  over: { t: 'เกินกำหนด', col: 'เกินกำหนด', src: () => state.debt.inv.filter(i => i.bal > 0.01 && i.over > 0), val: i => i.bal, cust: i => i.cust,
+  over: { t: 'เกินกำหนด', col: 'เกินกำหนด', src: (m, a) => dSnap(a).inv.filter(i => i.bal > 0.01 && i.over > 0), val: i => i.bal, cust: i => i.cust,
     row: i => [i.inv_no, dateTH(i.due_date), `เกิน ${i.over} วัน`], rh: ['เลขที่ใบ', 'ครบกำหนด', 'วันเกิน'] },
 };
-function dBreakData(k, m) {
-  const B = D_BK[k], items = B.src(m), g = new Map();
+function dBreakData(k, m, a) {
+  const B = D_BK[k], items = B.src(m, a), g = new Map();
   items.forEach(x => { const c = B.cust(x); const key = c ? c.id : 0; const v = g.get(key) || { c, n: 0, a: 0, items: [] }; v.n++; v.a += B.val(x); v.items.push(x); g.set(key, v); });
   const rows = [...g.values()].sort((a, b) => b.a - a.a || b.n - a.n);
   return { B, items, rows, total: rows.reduce((a, r) => a + r.a, 0) };
 }
-function dBreakDlg(k, m) {
-  const { B, items, rows, total } = dBreakData(k, m), mL = m ? new Date(m + '-01T00:00:00').toLocaleDateString('th-TH', { month: 'long', year: 'numeric' }) : '';
+function dBreakDlg(k, m, a) {
+  const { B, items, rows, total } = dBreakData(k, m, a), mL = m ? dMonthTH(m, true) : a ? `ณ ${dateTH(a)}` : '';
   showDialog(`<div class="ddlg"><div class="ddlg-h"><h2>${B.t}${mL ? ` · ${mL}` : ''} — มาจากใคร เท่าไหร่</h2><button class="zv-x dk" data-act="closeDlg" aria-label="ปิด">✕</button></div>
     <div class="dkpis sm"><div class="kpi"><b>${baht(total)}</b><span>รวม${B.col} (บาท)</span></div><div class="kpi"><b>${num(rows.length)}</b><span>ลูกค้า</span></div><div class="kpi"><b>${num(items.length)}</b><span>รายการ</span></div></div>
     <p class="hint" style="margin:0 0 8px">แตะชื่อเพื่อดูแต่ละรายการ · เรียงจากยอดมากไปน้อย</p>
@@ -1974,37 +2016,37 @@ function dBreakDlg(k, m) {
         <span class="cnt">${r.n} รายการ</span><span class="bar"><i style="width:${Math.max(2, r.a / rows[0].a * 100)}%"></i></span><b>${baht(r.a)}</b><small class="pct">${total ? Math.round(r.a / total * 1000) / 10 : 0}%</small></summary>
         <table class="dt"><thead><tr>${B.rh.map(h => `<th>${h}</th>`).join('')}<th class="r">${B.col}</th></tr></thead><tbody>${r.items.map(x => `<tr>${B.row(x).map(v => `<td>${esc(v)}</td>`).join('')}<td class="r b">${baht(B.val(x))}</td></tr>`).join('')}</tbody></table>
         ${r.c ? `<button class="sm ghost" data-act="dCustOpen" data-id="${r.c.id}">เปิดข้อมูลลูกค้า →</button>` : ''}</details>`).join('')}</div>` : '<p class="muted">ไม่มีรายการ</p>'}
-    <div class="row" style="margin:12px 0 0"><button data-act="dBreakXl" data-k="${k}" data-m="${m || ''}" style="flex:0 0 auto">⬇️ Excel</button><button class="primary" data-act="closeDlg">ปิด</button></div></div>`, 'ddlgw');
+    <div class="row" style="margin:12px 0 0"><button data-act="dBreakXl" data-k="${k}" data-m="${m || ''}" data-a="${a || ''}" style="flex:0 0 auto">⬇️ Excel</button><button class="primary" data-act="closeDlg">ปิด</button></div></div>`, 'ddlgw');
 }
-function dBreakXl(k, m) {
-  const { B, rows } = dBreakData(k, m), H = v => ({ v, s: 1 }), T = v => ({ v: v ?? '', s: 2 });
+function dBreakXl(k, m, a) {
+  const { B, rows } = dBreakData(k, m, a), H = v => ({ v, s: 1 }), T = v => ({ v: v ?? '', s: 2 });
   const wb = XL.workbook([
     { name: 'สรุปรายลูกค้า', widths: [6, 10, 32, 10, 14], freeze: true, filter: true, rows: [['#', 'รหัส', 'ลูกค้า', 'รายการ', B.col].map(H), ...rows.map((r, i) => [{ v: i + 1 }, T(r.c?.code), T(r.c?.name), { v: r.n }, { v: Math.round(r.a * 100) / 100 }])] },
     { name: 'รายละเอียด', widths: [30, ...B.rh.map(() => 18), 14], freeze: true, filter: true, rows: [['ลูกค้า', ...B.rh, B.col].map(H), ...rows.flatMap(r => r.items.map(x => [T(r.c?.name), ...B.row(x).map(T), { v: Math.round(B.val(x) * 100) / 100 }]))] }]);
-  downloadBlob(`${B.t}${m ? '-' + m : ''}-${todayISO()}.xlsx`, wb);
+  downloadBlob(`${B.t}${m ? '-' + m : a ? '-ณ' + a : ''}-${todayISO()}.xlsx`, wb);
 }
 
 /* ---------- รายงานค่าปรับ ---------- */
-function dPenCardHtml(rows, total) {
-  const t = todayISO(), mon = t.slice(0, 7), months = []; { const d = new Date(t + 'T00:00:00'); d.setDate(1); for (let k = 5; k >= 0; k--) { const x = new Date(d); x.setMonth(d.getMonth() - k); months.push(x.toLocaleDateString('sv-SE').slice(0, 7)); } }
+function dPenCardHtml(rows, sel) {
+  const curM = todayISO().slice(0, 7), endM = sel || curM, months = [5, 4, 3, 2, 1, 0].map(k => dAddM(endM, -k)), total = rows.reduce((a, p) => a + Number(p.penalty), 0);
   const mSum = months.map(m => rows.filter(p => p.pay_date.slice(0, 7) === m).reduce((a, p) => a + Number(p.penalty), 0)), mMax = Math.max(1, ...mSum);
-  const thisM = rows.filter(p => p.pay_date.slice(0, 7) === mon), thisA = thisM.reduce((a, p) => a + Number(p.penalty), 0);
-  const byC = new Map(); rows.forEach(p => { const c = p.cust; if (!c) return; const v = byC.get(c.id) || { c, n: 0, a: 0 }; v.n++; v.a += Number(p.penalty); byC.set(c.id, v); });
+  const thisM = rows.filter(p => p.pay_date.slice(0, 7) === endM), thisA = thisM.reduce((a, p) => a + Number(p.penalty), 0);
+  const use = sel ? thisM : rows, byC = new Map(); use.forEach(p => { const c = p.cust; if (!c) return; const v = byC.get(c.id) || { c, n: 0, a: 0 }; v.n++; v.a += Number(p.penalty); byC.set(c.id, v); });
   const top = [...byC.values()].sort((a, b) => b.a - a.a || b.n - a.n).slice(0, 8), avg = rows.length ? total / rows.length : 0;
   return `<section class="card dcard span2"><h3>รายงานค่าปรับ <button class="sm ghost" data-act="dPenList" style="float:right;width:auto;min-height:0;padding:4px 10px">ดูทุกรายการ →</button></h3>
-    <div class="dkpis sm"><div class="kpi pen tap" data-act="dBreak" data-k="pen"><b>${baht(total)}</b><span>ค่าปรับทั้งหมด · ดูรายคน ›</span></div><div class="kpi tap" data-act="dBreak" data-k="pen" data-m="${mon}"><b>${baht(thisA)}</b><span>เดือนนี้ · ${num(thisM.length)} รายการ ›</span></div>
-      <div class="kpi"><b>${num(rows.length)}</b><span>รายการที่มีค่าปรับ (${num(byC.size)} ราย)</span></div><div class="kpi"><b>${baht(Math.round(avg))}</b><span>เฉลี่ยต่อครั้ง</span></div></div>
-    ${rows.length ? `<div class="dpen-grid"><div><p class="hint" style="margin:0 0 4px">ค่าปรับ 6 เดือนล่าสุด</p>
-      <div class="vbars dm pen" style="--n:6">${months.map((m, k) => `<div class="vbar ${mSum[k] ? 'tap' : ''}" ${mSum[k] ? `data-act="dBreak" data-k="pen" data-m="${m}"` : ''} title="${m}: ${baht(mSum[k])} บาท">${mSum[k] ? `<em>${baht(mSum[k])}</em>` : ''}<i style="height:${mSum[k] ? Math.max(4, mSum[k] / mMax * 86) : 0}%"></i><span>${new Date(m + '-01T00:00:00').toLocaleDateString('th-TH', { month: 'short', year: '2-digit' })}</span></div>`).join('')}</div></div>
-      <div><p class="hint" style="margin:0 0 4px">ลูกค้าที่เสียค่าปรับมากสุด · <button class="lnkb" data-act="dBreak" data-k="pen">ดูทั้งหมด</button></p><div class="dtw"><table class="dt"><thead><tr><th>ลูกค้า</th><th class="r">ครั้ง</th><th class="r">ค่าปรับรวม</th></tr></thead><tbody>
-        ${top.map(x => `<tr><td><button class="lnk" data-act="dCustOpen" data-id="${x.c.id}">${esc(x.c.name)}</button></td><td class="r">${x.n}</td><td class="r b">${baht(x.a)}</td></tr>`).join('')}</tbody></table></div></div></div>`
+    <div class="dkpis sm"><div class="kpi pen tap" data-act="dBreak" data-k="pen"><b>${baht(total)}</b><span>ค่าปรับทั้งหมด${sel ? ` ถึง${dMonthTH(sel)}` : ''} · ดูรายคน ›</span></div><div class="kpi tap" data-act="dBreak" data-k="pen" data-m="${endM}"><b>${baht(thisA)}</b><span>${sel ? 'เดือน' + dMonthTH(sel) : 'เดือนนี้'} · ${num(thisM.length)} รายการ ›</span></div>
+      <div class="kpi"><b>${num(rows.length)}</b><span>รายการที่มีค่าปรับ (${num(new Set(rows.map(p => p.cust?.id)).size)} ราย)</span></div><div class="kpi"><b>${baht(Math.round(avg))}</b><span>เฉลี่ยต่อครั้ง</span></div></div>
+    ${rows.length ? `<div class="dpen-grid"><div><p class="hint" style="margin:0 0 4px">ค่าปรับรายเดือน (แตะแท่งเพื่อดูรายคน)</p>
+      <div class="vbars dm pen" style="--n:6">${months.map((m, k) => `<div class="vbar ${mSum[k] ? 'tap' : ''} ${m === sel ? 'sel' : ''}" ${mSum[k] ? `data-act="dBreak" data-k="pen" data-m="${m}"` : ''} title="${m}: ${baht(mSum[k])} บาท">${mSum[k] ? `<em>${baht(mSum[k])}</em>` : ''}<i style="height:${mSum[k] ? Math.max(4, mSum[k] / mMax * 86) : 0}%"></i><span>${dMonthTH(m)}</span></div>`).join('')}</div></div>
+      <div><p class="hint" style="margin:0 0 4px">ลูกค้าที่เสียค่าปรับมากสุด${sel ? ` (${dMonthTH(sel)})` : ''} · <button class="lnkb" data-act="dBreak" data-k="pen" data-m="${sel}">ดูทั้งหมด</button></p>${top.length ? `<div class="dtw"><table class="dt"><thead><tr><th>ลูกค้า</th><th class="r">ครั้ง</th><th class="r">ค่าปรับรวม</th></tr></thead><tbody>
+        ${top.map(x => `<tr><td><button class="lnk" data-act="dCustOpen" data-id="${x.c.id}">${esc(x.c.name)}</button></td><td class="r">${x.n}</td><td class="r b">${baht(x.a)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ไม่มีค่าปรับในเดือนนี้</p>'}</div></div>`
       : '<p class="muted" style="margin:6px 0 0">ยังไม่มีค่าปรับ — กรอกได้ที่คอลัมน์ “ค่าปรับ” ในแท็บรับชำระ</p>'}</section>`;
 }
 /* ---------- พยากรณ์เงินเข้า (จากวันครบกำหนดของใบที่ยังค้าง) ---------- */
-function dForecast() {
-  const t = todayISO(), m0 = t.slice(0, 7), addM = (ym, k) => { const d = new Date(ym + '-01T00:00:00'); d.setMonth(d.getMonth() + k); return d.toLocaleDateString('sv-SE').slice(0, 7); };
+function dForecast(invs = state.debt.inv, t = todayISO()) {
+  const m0 = t.slice(0, 7), addM = (ym, k) => { const d = new Date(ym + '-01T00:00:00'); d.setMonth(d.getMonth() + k); return d.toLocaleDateString('sv-SE').slice(0, 7); };
   const keys = [m0, addM(m0, 1), addM(m0, 2), addM(m0, 3)], out = [['เกินกำหนดแล้ว', 0], ['เดือนนี้', 0], ['+1 เดือน', 0], ['+2 เดือน', 0], ['+3 เดือน', 0], ['หลังจากนั้น', 0], ['ไม่มีวันครบ', 0]];
-  state.debt.inv.forEach(i => { if (!(i.bal > 0.01)) return; let k; if (!i.due_date) k = 6; else if (i.due_date < t) k = 0; else { const j = keys.indexOf(i.due_date.slice(0, 7)); k = j >= 0 ? j + 1 : 5; } out[k][1] += i.bal; });
+  invs.forEach(i => { if (!(i.bal > 0.01)) return; let k; if (!i.due_date) k = 6; else if (i.due_date < t) k = 0; else { const j = keys.indexOf(i.due_date.slice(0, 7)); k = j >= 0 ? j + 1 : 5; } out[k][1] += i.bal; });
   return out;
 }
 /* ---------- ตรวจความถูกต้อง ---------- */
@@ -2012,6 +2054,7 @@ function dChecks() {
   const D = state.debt, r = [];
   const add = (sev, label, n, hint) => r.push({ sev: n ? sev : 'ok', label, n, hint });
   add('info', 'ใบที่ยังค้างแต่ไม่มีวันครบกำหนด', D.inv.filter(i => i.bal > 0.01 && !i.due_date).length, 'ใส่วันนัดชำระเพื่อให้คิดวันเกินได้');
+  add('err', 'ใบที่วันที่ออกผิดปกติ (ก่อนปี 2000)', D.inv.filter(i => String(i.inv_date || '') < '2000' || String(i.inv_date || '').length !== 10).length, 'แก้วันที่ในใบ หรือนำเข้าไฟล์ซ้ำ');
   add('err', 'รับชำระก่อนวันที่ออกใบ', D.pay.filter(p => p.inv && p.pay_date < p.inv.inv_date).length, 'ตรวจวันที่หรือเลขที่ใบ');
   add('info', 'รับเกินยอดหนี้ (เครดิตลูกค้า)', D.inv.filter(i => i.state === 'active' && i.bal < -0.01).length, 'อาจลงผิดใบ');
   add('info', 'รับชำระในใบที่ยกเลิก/ร่าง', D.pay.filter(p => p.inv && p.inv.state !== 'active').length, 'ยอดนี้ไม่ถูกนับ');
@@ -2210,7 +2253,8 @@ function dCustPrint(id) {
 }
 
 /* ---------- นำเข้าไฟล์ Excel ---------- */
-const xDate = v => { v = String(v ?? '').trim(); if (!v) return null;
+const xDate = v => { const r = xDate0(v), y = r ? +r.split('-')[0] : 0; return y >= 1990 && y <= 2200 ? r : null; }; // ปีผิดรูป (เช่น 206) ถือว่าไม่มีวันที่
+const xDate0 = v => { v = String(v ?? '').trim(); if (!v) return null;
   if (/^\d+(\.\d+)?$/.test(v)) { const n = Math.floor(+v); if (n > 20000 && n < 80000) return new Date(Date.UTC(1899, 11, 30) + n * 864e5).toISOString().slice(0, 10); return null; }
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(v); if (m) { let y = +m[3]; if (y < 100) y += 2000; if (y > 2400) y -= 543; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; }
@@ -2228,7 +2272,7 @@ function parseDebtBook(book) {
   si.rows.slice(6).forEach((r, k) => { const no = t(r, 1); if (!no) return;
     const P = t(r, 15), state = P === 'ร่าง' ? 'draft' : P === 'ยกเลิก' ? 'cancelled' : 'active';
     let inv_date = xDate(t(r, 2)), due_date = xDate(t(r, 14)), note = state === 'active' ? P : '';
-    if (!inv_date && due_date) { inv_date = due_date; note = (note ? note + ' ' : '') + '(ไฟล์เดิมไม่มีวันที่ออก ใช้วันครบกำหนด)'; warn.push(`ใบ ${no}: ไม่มีวันที่ออก ใช้วันครบกำหนดแทน`); }
+    if (!inv_date && due_date) { const raw = t(r, 2); inv_date = due_date; note = (note ? note + ' ' : '') + '(ไฟล์เดิมไม่มีวันที่ออก ใช้วันครบกำหนด)'; warn.push(`ใบ ${no}: ${raw ? `วันที่ออกไม่ถูกต้อง (${xDate0(raw) || raw})` : 'ไม่มีวันที่ออก'} ใช้วันครบกำหนดแทน`); }
     const amount = xNum(t(r, 12)) ?? xNum(t(r, 6));
     invoices.push({ inv_no: no, inv_date, customer: t(r, 3), description: t(r, 5), amount, due_date, state, note, _row: k + 7 }); });
   sp.rows.slice(6).forEach(r => { const inv = t(r, 3), ref = t(r, 1); if (!inv && !ref) return;
@@ -2311,8 +2355,9 @@ const DEBT_ACTS = {
   dMore: () => { state.dShow = (state.dShow || 200) + 200; renderDBody(); },
   dPMall: () => { state.dPM = ''; renderDBody(); },
   dPenOnly: () => { state.dPen = !state.dPen; renderDBody(); },
-  dBreak: d => dBreakDlg(d.k, d.m || ''),
-  dBreakXl: d => { dBreakXl(d.k, d.m || ''); toast('ดาวน์โหลดแล้ว'); },
+  dBreak: d => dBreakDlg(d.k, d.m || '', d.a || ''),
+  dBreakXl: d => { dBreakXl(d.k, d.m || '', d.a || ''); toast('ดาวน์โหลดแล้ว'); },
+  dDM: d => { state.dDM = d.m; renderDBody(); },
   dPenList: () => { state.dPen = true; state.dPM = ''; state.dQ = ''; state.debtTab = 'pay'; state.dShow = 200; renderDebt(); window.scrollTo(0, 0); },
   dPickCust: d => { state.dCF = { [d.f]: d.v }; state.dQ = ''; state.debtTab = 'cust'; renderDebt(); window.scrollTo(0, 0); },
   dPickInv: d => { state.dIF = { st: '', b: d.b }; state.dQ = ''; state.debtTab = 'inv'; renderDebt(); window.scrollTo(0, 0); },
@@ -2386,6 +2431,7 @@ function debtBind(e) {
   if (t.dataset.dcf && e.type === 'change') { state.dCF = { ...(state.dCF || {}), [t.dataset.dcf]: t.value }; renderDBody(); return true; }
   if (t.dataset.bind === 'dQ') { if (e.type !== 'input') return true; state.dQ = t.value; clearTimeout(state._dqT); state._dqT = setTimeout(() => { const pos = t.selectionStart; renderDBody(); const n = document.querySelector('[data-bind="dQ"]'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch { } } }, 220); return true; }
   if (t.dataset.bind === 'dPM' && e.type === 'change') { state.dPM = t.value; renderDBody(); return true; }
+  if (t.dataset.bind === 'dDM') { if (e.type === 'change') { state.dDM = t.value > todayISO().slice(0, 7) ? todayISO().slice(0, 7) : t.value; renderDBody(); } return true; }
   if (t.id === 'dpInv') { const i = dFindInv(t.value), b = $('#dpInfo'), q = $('#dpQuick'), set = (el, h) => { if (el && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } }; // วาดใหม่เฉพาะเมื่อเปลี่ยน (กันปุ่มหายระหว่างกด)
     set(b, i ? dPayInfo(i) : ''); set(q, i ? dPayQuick(i) : ''); return true; }
   if (t.dataset.dacct && e.type === 'change') { state.dAcct = t.value; renderDBody(); return true; }
@@ -2402,6 +2448,7 @@ const views = { debt: viewDebt, more: viewMore, bills: viewBills, act: viewAct, 
 function render() {
   document.body.classList.toggle('noauth', !state.session);
   document.body.classList.toggle('wide', !!state.session && state.view === 'debt');
+  applyXmas();
   if (state.session) fixView();
   renderNav();
   $('#app').innerHTML = !configured ? viewSetup() : !state.session ? viewLogin() : views[state.view]();
@@ -3101,6 +3148,7 @@ const actions = {
   billCancel: () => { state.billEdit = null; state.billDraft = null; render(); },
   billImgView: d => billImgDlg(d.b, +d.i),
   pasteImg: () => pasteImgBtn(),
+  xmasSet: d => { state.xmasMem = d.v; try { localStorage.setItem('xmas', d.v); } catch { } applyXmas(); render(); toast(d.v === 'off' ? 'ปิดธีมคริสต์มาสแล้ว' : xmasOn() ? 'เปิดธีมคริสต์มาสแล้ว 🎄' : 'ตั้งเป็นอัตโนมัติแล้ว'); },
   pubCheck: d => pubCheck(d.id),
   pubF: d => { state.pubF = d.f; renderActs(); },
   pubNameDlg: () => pubNameDlg(),
